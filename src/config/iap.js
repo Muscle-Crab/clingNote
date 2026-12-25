@@ -9,7 +9,7 @@ export const IAP_PRODUCTS = {
 };
 export const planIdForProduct = (productId) => Object.keys(IAP_PRODUCTS).find((k) => IAP_PRODUCTS[k] === productId) || null;
 export const IAP_URLS = {
-  terms: 'https://clingnot.netlify.app/terms',
-  privacy: 'https://clingnote.netlify.app/privacy-policy',
+  terms: 'https://clingnote.com/terms',
+  privacy: 'https://clingnote.com/privacy',
   manage: 'https://apps.apple.com/account/subscriptions',
 };

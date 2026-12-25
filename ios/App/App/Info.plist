@@ -149,5 +149,8 @@
 			<string>22mmun2rn5.skadnetwork</string>
 		</dict>
 	</array>
+	<!-- Google AdMob app ID for ClingNote iOS (real ID). Needed by the Google Mobile Ads SDK. -->
+	<key>GADApplicationIdentifier</key>
+	<string>ca-app-pub-3201106649415125~3980471867</string>
 </dict>
 </plist>

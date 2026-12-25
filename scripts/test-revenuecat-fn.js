@@ -123,7 +123,7 @@ const { entitlementUpdate, decideWrite, candidateUids, authOk } = require(path.j
   await t('gates agree: RevenueCat Pro unlocks Home; a free account stays locked', async () => {
     const { accessPro, isPro } = await import(path.join(__dirname, '../src/utils/pro.js'));
     const free = { isPro: false, plan: 'free' };
-    const monthly = { isPro: true, plan: 'monthly', proExpiresAt: day(30) };
+    const monthly = { isPro: true, plan: 'monthly', proExpiresAt: new Date(Date.now() + 30 * 86400e3).toISOString() }; // relative to real now: accessPro/isPro compare against Date.now()
     const expired = { isPro: true, plan: 'monthly', proExpiresAt: day(-5) };
     assert.equal(accessPro(free, false), false, 'unpaid');
     assert.equal(accessPro(null, false), false, 'no doc');

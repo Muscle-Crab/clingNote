@@ -27,13 +27,14 @@
 
     <h2 class="text-xl font-semibold mt-5 mb-2">3. Data Sharing and Disclosure</h2>
     <p class="mb-4">
-      We do not sell your personal information and we do not share it with third parties for advertising. We share data only with the service providers that help us run ClingNote (Firebase/Google, OneSignal, OpenAI, Google Gemini, RevenueCat, TikTok for install measurement if you allow tracking, and Stripe on the web), or if required by law.
+      We do not sell your personal information. We share data only with the service providers that help us run ClingNote (Firebase/Google, OneSignal, OpenAI, Google Gemini, RevenueCat, Google AdMob for non-personalized ads on free accounts, TikTok for install measurement if you allow tracking, and Stripe on the web), or if required by law.
     </p>
     <ul class="list-disc pl-6 mb-4">
       <li><strong>Firebase (Google):</strong> authentication, database and file storage.</li>
       <li><strong>OneSignal:</strong> delivers push notifications to your device.</li>
       <li><strong>Apple (in-app purchases):</strong> in the iPhone app, Pro subscriptions and purchases are processed by Apple through the App Store. Apple handles your payment and billing and manages renewals and cancellations through your Apple ID settings.</li>
       <li><strong>RevenueCat:</strong> we use RevenueCat to validate and manage in-app purchases. RevenueCat receives purchase information (such as product, transaction and subscription status) and your ClingNote user ID, but not your name or email address. See <a href="https://www.revenuecat.com/privacy" class="text-blue-600 hover:underline" target="_blank" rel="noopener">RevenueCat's privacy policy</a>.</li>
+      <li><strong>Google AdMob (iPhone app, free accounts):</strong> shows non-personalized banner and full-screen ads to free accounts. AdMob may process device and ad interaction information to deliver and measure ads. We do not send your tasks, notes or other content to AdMob. See <a href="https://policies.google.com/technologies/partner-sites" class="text-blue-600 hover:underline" target="_blank" rel="noopener">how Google uses information from apps that use its services</a>.</li>
       <li><strong>Stripe (website):</strong> on the website, payments are processed by Stripe; we do not store your card details.</li>
       <li><strong>OpenAI (AI features):</strong> when you use AI features such as the AI coach, AI workouts or routine suggestions, the text you provide (for example your task titles, prompts, or a meal photo you submit in Meal Plan) is sent to OpenAI to generate a response. We ask for your permission before the first time anything is sent. It is used only to provide the feature to you. Do not include sensitive personal information in AI prompts.</li>
       <li><strong>Google Gemini (assistant and Ask):</strong> when you use the in-app assistant or Ask, the text you type or say and the task details needed for that request are sent to Google's Gemini API to generate a response. The same one-time permission applies. See <a href="https://policies.google.com/privacy" class="text-blue-600 hover:underline" target="_blank" rel="noopener">Google's privacy policy</a>.</li>
@@ -41,7 +42,7 @@
 
     <h2 class="text-xl font-semibold mt-5 mb-2">4. Analytics and Tracking</h2>
     <ul class="list-disc pl-6 mb-4">
-      <li><strong>Tracking (iPhone app, only with your permission):</strong> after sign-up the iPhone app asks for Apple's "Allow tracking" permission. If you allow it, your device's advertising identifier (IDFA) and basic app events (install, open) are shared with TikTok (TikTok App Events SDK) and Google (Firebase Analytics) so we can measure which ads brought you to ClingNote. If you choose "Ask App Not to Track", the advertising identifier is never read or shared. You can change this any time in iOS Settings &gt; Privacy &amp; Security &gt; Tracking. We do not show third-party ads.</li>
+      <li><strong>Tracking (iPhone app, only with your permission):</strong> after sign-up the iPhone app asks for Apple's "Allow tracking" permission. If you allow it, your device's advertising identifier (IDFA) and basic app events (install, open) are shared with TikTok (TikTok App Events SDK) and Google (Firebase Analytics) so we can measure which ads brought you to ClingNote. If you choose "Ask App Not to Track", the advertising identifier is never read or shared. You can change this any time in iOS Settings &gt; Privacy &amp; Security &gt; Tracking. Free accounts in the iPhone app may see ads from Google AdMob, including banner and full-screen ads. We request non-personalized ads only, so these ads are not based on your interests or past activity. Pro accounts do not see ads. Google may process information such as your IP address, device information and ad interactions to serve, limit and measure ads and to prevent fraud. If you see an ad that is inappropriate, you can report it from Profile, then Help &amp; support, then "Report an inappropriate ad".</li>
       <li><strong>Analytics:</strong> the ClingNote website and the iPhone app use Google (Firebase) Analytics to measure aggregate usage such as screens opened and installs. Analytics are not used to build advertising profiles.</li>
       <li><strong>Location (optional):</strong> if you set a reminder for a place, the iPhone app reads your location to save that place and remind you when you arrive. Saved places and location checks stay on your device and are not sent to us.</li>
     </ul>
@@ -80,7 +81,7 @@
       If you have questions or concerns, visit our <router-link to="/support" class="text-blue-600 hover:underline" data-test="privacy-support">Support page</router-link> or email us at <a :href="`mailto:${SUPPORT_EMAIL}`" class="text-blue-600 hover:underline">{{ SUPPORT_EMAIL }}</a>.
     </p>
 
-    <p class="text-sm text-gray-500 mt-8">Last updated: October 31, 2026</p>
+    <p class="text-sm text-gray-500 mt-8">Last updated: December 24, 2026</p>
   </div>
 </template>
 

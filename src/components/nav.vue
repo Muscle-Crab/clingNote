@@ -9,6 +9,10 @@
           <path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M1 1h15M1 7h15M1 13h15"/>
         </svg>
       </button>
+      <!-- Shop: one small icon beside the profile avatar, opens the in-app shop (planners, notebooks, productivity books). -->
+      <router-link v-if="!(route.name === 'Landing' && !userId)" to="/shop" class="app-shop-link" aria-label="Shop" title="Shop" data-test="nav-shop">
+        <i class="fas fa-shopping-bag" aria-hidden="true"></i>
+      </router-link>
       <!-- Display user's email and profile picture -->
       <router-link :to="userId ? '/profile/' + userId : '/login'" class="app-avatar-link flex items-center space-x-3" data-test="nav-avatar">
 
@@ -30,6 +34,8 @@
           </div>
 
       </router-link>
+      <!-- Free Apps: small animated button in the top right corner, beside the profile avatar and shop icon. Opens https://grobe.app. -->
+      <FreeAppsButton v-if="!(route.name === 'Landing' && !userId)" />
     </div>
 
     <!-- Phone overlay only: a tap on the dimmed page closes the drawer. The panel itself is above this, so taps inside do not. -->
@@ -143,6 +149,7 @@ import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import { getMode, setMode, homeFor } from '@/utils/appMode';
 import AppStoreButton from '@/components/AppStoreButton.vue';
+import FreeAppsButton from '@/components/FreeAppsButton.vue';
 import { dismissSidebar } from '@/utils/sidebarDismiss';
 import { ugcHidden, isNativeIOS } from '@/utils/platform';
 const isIOS = isNativeIOS(); // iOS app: no admin About page, no Recovery Tracker (see docs/ios-app-review-notes.md)
@@ -254,6 +261,9 @@ onMounted(() => {
 .app-topbar { background: #070D1C; border-bottom: 1px solid #121C33; padding-top: env(safe-area-inset-top); }
 .app-topbar-inner { max-width: 1200px; margin: 0 auto; height: 56px; padding: 0 16px; display: flex; align-items: center; justify-content: space-between; }
 .app-topbar-inner > a { margin-left: auto; }
+.app-shop-link { margin-left: auto; margin-right: 10px; width: 40px; height: 40px; border-radius: 20px; display: inline-flex; align-items: center; justify-content: center; color: #c9d4ee; font-size: 17px; text-decoration: none; }
+.app-shop-link:hover, .app-shop-link.router-link-active { color: #ffffff; background: rgba(255,255,255,.08); }
+.app-topbar-inner > a.app-shop-link + a { margin-left: 0; }
 .app-avatar-link { min-width: 44px; min-height: 44px; justify-content: center; }
 .app-avatar { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; font-size: 14px; font-weight: 700; letter-spacing: .02em; color: #fff; background: rgba(12,22,48,.7); border: 1.5px solid #3D6FD8; }
 .app-sidebar { background: #0A1226; border-right: 1px solid #16223F; color: #E6E9EF; padding-top: env(safe-area-inset-top); padding-bottom: calc(var(--tabbar-h, 64px) + env(safe-area-inset-bottom)); overflow-y: auto; overscroll-behavior: contain; font-family: Inter, ui-sans-serif, system-ui, sans-serif; }

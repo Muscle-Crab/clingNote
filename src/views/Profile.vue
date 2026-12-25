@@ -170,6 +170,8 @@
             <router-link to="/support" class="pf-row pf-row--divided" data-test="profile-support"><span class="pf-ico" aria-hidden="true">💬</span><span class="pf-row-title">Help &amp; support</span><span class="pf-chev" aria-hidden="true">›</span></router-link>
             <router-link to="/privacy-policy" class="pf-row pf-row--divided"><span class="pf-ico" aria-hidden="true">🔒</span><span class="pf-row-title">Privacy policy</span><span class="pf-chev" aria-hidden="true">›</span></router-link>
             <router-link to="/terms" class="pf-row pf-row--divided" data-test="profile-terms"><span class="pf-ico" aria-hidden="true">📄</span><span class="pf-row-title">Terms &amp; conditions</span><span class="pf-chev" aria-hidden="true">›</span></router-link>
+            <!-- House ad (Enaak build-118 pattern): one compact row, free users in the iOS app only, next app not yet shown today. -->
+            <HouseAdRow v-if="showHouseAd" />
             <template v-if="isOwn">
               <button type="button" class="pf-row pf-row--divided" data-test="task-transfer" :aria-expanded="xferOpen" @click="xferOpen = !xferOpen"><span class="pf-ico" aria-hidden="true">📦</span><span class="pf-row-title">Export / import tasks</span><span class="pf-chev" :class="{ 'pf-chev--open': xferOpen }" aria-hidden="true">›</span></button>
               <div v-if="xferOpen" class="pf-xfer" data-test="task-transfer-panel">
@@ -349,6 +351,8 @@ const onExport = async (fmt) => { const u = auth.currentUser; if (!u) return; xf
 const onImport = async (ev) => { const u = auth.currentUser; const f = ev.target.files && ev.target.files[0]; ev.target.value = ''; if (!u || !f) return; xferBusy.value = true; try { const r = await importTasks(u.uid, await readTextFile(f), { pro: userIsPro.value }); xferMsg.value = r.message; } catch (e) { xferMsg.value = (e && e.message) || 'Import failed.'; } xferBusy.value = false; };
 import { doc, getDoc, setDoc, getDocs, collection, query, where, documentId } from 'firebase/firestore';
 import StatsSheet from '@/components/profile/StatsSheet.vue';
+import HouseAdRow from '@/components/profile/HouseAdRow.vue';
+import { houseAdEligible } from '@/utils/houseAds';
 import { buildStats, monthKeysFor, countsFromMonthly, gridStart } from '@/utils/statsView';
 import { localDateStr } from '@/utils/streak';
 import { useRouter } from 'vue-router';
@@ -365,6 +369,8 @@ const notFound = ref(false);
 // Merged Pro: Firestore/server flag OR (iOS) RevenueCat's active 'pro' entitlement (reactive).
 const proDoc = computed(() => (isOwn.value && userData.value ? withRcPro(auth.currentUser?.uid, userData.value) : userData.value));
 const userIsPro = computed(() => isPro(proDoc.value));
+// House ads: never for Pro (Firestore Pro or live RevenueCat entitlement), never before the profile doc is loaded.
+const showHouseAd = computed(() => houseAdEligible({ isOwn: isOwn.value, isPro: userIsPro.value, proKnown: !!userData.value }));
 const isLifetime = computed(() => userIsPro.value && proDoc.value?.plan === 'lifetime');
 const PLAN_WORD = { monthly: 'Monthly', yearly: 'Yearly' };
 const planText = computed(() => (!userIsPro.value ? 'Free' : isLifetime.value ? 'Pro (Lifetime)' : PLAN_WORD[proDoc.value?.plan] ? `Pro (${PLAN_WORD[proDoc.value.plan]})` : 'Pro'));

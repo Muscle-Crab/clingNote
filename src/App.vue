@@ -8,6 +8,7 @@
     <BrandMark v-if="showBrand" />
     <EightHourChrome />
     <AchievementPrompt />
+    <ClingAdLayer />
     <Teleport to="body"><AppTabBar v-if="showTabs" :uid="uid" /><CreateTaskFab v-if="showFab" /><AssistantFab v-if="showFab && !isHome" /></Teleport>
   </div>
 </template>
@@ -28,6 +29,7 @@ import EightHourChrome from '@/components/eighthour/EightHourChrome.vue';
 import AchievementPrompt from '@/components/AchievementPrompt.vue';
 import { pageTitle } from '@/composables/usePageTitle';
 import AppTabBar from '@/components/shell/AppTabBar.vue';
+import ClingAdLayer from '@/components/ads/ClingAdLayer.vue';
 import CreateTaskFab from '@/components/shell/CreateTaskFab.vue';
 import AssistantFab from '@/components/shell/AssistantFab.vue';
 import { ref, onBeforeUnmount } from 'vue';

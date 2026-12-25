@@ -97,6 +97,11 @@ const routes = [
     meta: { proFeature: 'recovery', webOnly: true } // Recovery Tracker is not shipped in the iOS app (sensitive health-adjacent self-tracking; see docs/ios-app-review-notes.md)
   },
   {
+    path: '/shop',
+    name: 'shop',
+    component: () => import('../views/ShopView.vue'),
+  },
+  {
     path: '/about',
     name: 'about',
     component: () => import('../views/AboutView.vue'),

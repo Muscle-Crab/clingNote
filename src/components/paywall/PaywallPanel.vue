@@ -47,6 +47,7 @@
     <p v-if="!ios" class="due"><span>✓</span> {{ trialDaysFor(plan) ? 'No Payment Due Now' : 'Cancel anytime' }}</p>
     <button v-if="!ios || iapState === 'ready'" class="cta" :disabled="busy || (ios && !iapFor(sel))" @click="buy">{{ ctaText }}</button>
     <p v-if="!ios || iapState === 'ready'" class="fine">{{ fine }}</p>
+    <button class="pw-ads" data-test="pw-continue-ads" @click="$emit('close')">Continue free with ads</button>
     <p v-if="msg" class="soon">{{ msg }}</p>
     <p v-if="ios" class="legal">
       <template v-if="plan.mode === 'subscription'">Payment is charged to your Apple ID at confirmation of purchase. The subscription renews automatically unless canceled at least 24 hours before the end of the current period. Manage or cancel anytime in your Apple ID account settings.</template>
@@ -139,6 +140,7 @@ async function restore() {
 <style scoped>
 .pw { max-width: 440px; margin: 0 auto; padding: calc(12px + env(safe-area-inset-top)) 20px calc(28px + env(safe-area-inset-bottom)); color: var(--c-text,#F2F5FC); text-align: center; }
 .pw-top { display: flex; justify-content: space-between; }
+.pw-ads { display: block; margin: 12px auto 0; background: none; border: 0; color: #7FB0FF; font-size: 15px; font-weight: 700; padding: 10px 14px; cursor: pointer; }
 .pw-link { background: none; border: 0; color: var(--c-text-3,#7180A0); font-size: 14px; font-weight: 600; padding: 8px 2px; cursor: pointer; }
 .pw-h { font-size: 28px; line-height: 34px; font-weight: 800; letter-spacing: -.02em; margin: 10px 8px 18px; color: #fff; }
 .pw-h span { color: #3D8BFF; }

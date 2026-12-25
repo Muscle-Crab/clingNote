@@ -72,6 +72,7 @@
                      :streak="streak" :streak-status="streakStatus" :streak-progress="streakProgress" :streak-min="DAILY_STREAK_MIN" :freezes="streakFreezes" :points="shownCardPts" :target="shownSessionTarget" :session-key="sessionGateKey" :points-caption="sessionCardPts != null ? 'This session' : 'Today'" :today-points="sessionCardPts != null ? todayCardPts : null" :off-today="isViewingToday && offToday" :uid="userId || ''" :hold="!!rewardScreen || !!lossScreen" />
 
       </section>
+      <ClingAdBanner :slot="0" />
       <ShutdownPrompt class="home-notice" :suggest="false" :open="shutdownOpen" :done="shutdownDone" :open-tasks="shutdownOpenTasks"
                       :busy="shutdownBusy"
                       @start="openShutdown" @dismiss="shutdownDismissed = true" @close="shutdownOpen = false" @finish="finishShutdown" />
@@ -221,6 +222,7 @@
       <ScheduledList v-if="userId" :tasks="isViewingToday ? futureScheduled : futureScheduled.filter((e) => e.scheduledDate === viewTabDate)" :start-open="!isViewingToday && futureScheduled.some((e) => e.scheduledDate === viewTabDate)" :today-str="todayStr" :error="scheduledError" @edit="editScheduledEntry"
                      @move-today="moveScheduledToToday" @update="updateScheduledDate" @delete="deleteScheduled" />
 
+      <ClingAdBanner :slot="1" />
       <FabButtons :show-add="false" :user-id="userId" :listening="listening" :show-voice="!voiceBlocked || nativeVoiceIn" :assistant-live="askOpen" @add="onAddClick" @voice="startVoiceInput" @assistant="openAssistant" @sergeant="onSergeant" @menu-open="coachSignal('menu-open')" :locked="hardLocked" />
       <CoachSpotlight :step="coachStep" @skip="coachEnd" @skip-all="coachSkipAll" @tap="coachSignal('tap')" />
       <BreakdownSheet v-if="bd.open" :title="bd.task?.title || ''" :steps="bd.steps" :loading="bd.loading" :error="bd.error" @close="closeBreakdown" @retry="runBreakdown" @confirm="confirmBreakdown" />
@@ -454,6 +456,8 @@ import { doc, setDoc, serverTimestamp, getDoc, updateDoc, getFirestore, runTrans
 const modalOpen = ref(false);
 import { deleteObject } from "firebase/storage";
 import { widgetTaskId } from '@/utils/widgetSnapshot';
+import ClingAdBanner from '@/components/ads/ClingAdBanner.vue';
+import { noteTaskCreated } from '@/utils/clingAds';
 import { readAutoFocus, readList, writeList, AUTO_FIRED_KEY, FILTER_APPLIED_KEY, dueAutoFocus, nextFocusIndex, reduceFilterEvents, lockedFocus, lockMessage as focusLockMessage, endEarlyPatch, taskMinutes } from '@/utils/focusAutoStart';
 import { reconcileFocusActions, pausePatch, resumePatch, focusActivityState, focusContentSig } from '@/utils/focusActions';
 
@@ -2061,6 +2065,7 @@ const submitScheduledTask = async () => {
     capWarning.value = false; capOverride.value = false;
     closeModal();
     error.value = '';
+    noteTaskCreated(!proNow.value); // every 3rd task creation -> full-screen ad (free users)
     return true;
   } catch (e) {
     console.error('Error scheduling task:', e);
@@ -2399,6 +2404,7 @@ const addNewTask = async () => {
     try { if (hadReminder) await scheduleNotification(task, task.reminder); } catch (e) { console.error(e); }
     refineWithAi(task, selectedDays.map((d) => d.day), key); // background; keeps the local estimate when the AI is unavailable
     fetchUserName(userId.value).then((n) => n && sendNotificationToPlayer(n, 'created')).catch(() => {});
+    noteTaskCreated(!proNow.value); // every 3rd task creation -> full-screen ad (free users)
     return true;
   })());
   return true;
