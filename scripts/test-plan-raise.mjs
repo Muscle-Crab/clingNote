@@ -8,7 +8,7 @@ let n = 0; const t = async (name, fn) => { await fn(); n++; console.log('ok -', 
 await t('min = ceil(hours / 2): 3h->2, 8h->4, 8.5h->5, 12h->6; max = 50 (MAX_TASKS_PER_DAY)', () => {
   for (const [h, min] of [[3, 2], [4, 2], [5, 3], [8, 4], [8.5, 5], [10, 5], [12, 6]]) { const r = core.taskRange(h); assert.equal(r.min, min, `${h}h`); assert.equal(r.max, core.MAX_TASKS_PER_DAY); assert.equal(r.max, 50); }
 });
-await t('hours are clamped like the day prompt (3..12, default 8)', () => { assert.equal(core.taskRange(1).min, 2); assert.equal(core.taskRange(99).min, 6); assert.equal(core.taskRange(undefined).hours, 8); assert.equal(core.taskRange(undefined).min, 4); });
+await t('hours are clamped like the day prompt (3..12, default 8)', () => { assert.equal(core.taskRange(1).min, 1, '1h session keeps its real length'); assert.equal(core.taskRange(2).min, 1); assert.equal(core.taskRange(0.5).min, 2, 'below 1h still clamps to 3h'); assert.equal(core.taskRange(99).min, 6); assert.equal(core.taskRange(undefined).hours, 8); assert.equal(core.taskRange(undefined).min, 4); });
 await t('adding up to the cap is allowed and never touches the plan count', () => {
   const r = core.taskRange(8); for (let c = 0; c < r.max; c++) assert.equal(C.capBlockMessage(c, 1, r, '8'), null, `add #${c + 1}`);
 });

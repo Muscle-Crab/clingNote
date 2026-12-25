@@ -3,7 +3,7 @@
 // through the SAME code paths as the UI (daily limit, lock rules, Firestore rules, notifications all still apply).
 import { normalizeItems, toHHMM } from './voiceIntent';
 import { estimateFor } from './taskEstimate';
-import { clampHours } from './eightHour';
+import { clampHours, validSessionHours } from './eightHour';
 import { validateText, LIMITS } from './community';
 import { repeatFields } from './assistantExtras';
 
@@ -89,7 +89,8 @@ export const validateCall = (name, args = {}, { refs = {}, tasksByKey = new Map(
     case 'delete_task': case 'complete_task': { const r = needTask(); if (!r.ok) return r; if (name === 'complete_task' && r.task.completed) return { ok: false, error: 'Already done.' }; return { ok: true, args: { task: r.task } }; }
     case 'start_timer': { const r = needTask(); if (!r.ok) return r; const m = Math.round(Number(a.minutes)) || Number(r.task.estimateMin) || Number(r.task.minutes) || 25; return { ok: true, args: { task: r.task, minutes: Math.min(600, Math.max(1, m)) } }; }
     case 'set_boss_checkin': { const r = needTask(); if (!r.ok) return r; return { ok: true, args: { task: r.task, on: !!a.on } }; }
-    case 'start_day': case 'set_day_hours': { const h = Number(a.hours); if (!Number.isFinite(h) || h <= 0) return { ok: false, error: 'Ask the user how many hours.' }; return { ok: true, args: { hours: clampHours(h) } }; }
+    case 'start_day': { const h = Number(a.hours); if (!Number.isFinite(h) || h <= 0) return { ok: false, error: 'Ask the user how many hours.' }; return { ok: true, args: { hours: validSessionHours(h) ? h : clampHours(h) } }; } // sessions: whole hours 1..12
+    case 'set_day_hours': { const h = Number(a.hours); if (!Number.isFinite(h) || h <= 0) return { ok: false, error: 'Ask the user how many hours.' }; return { ok: true, args: { hours: clampHours(h) } }; }
     case 'set_setting': return SETTINGS.includes(a.setting) ? { ok: true, args: { setting: a.setting, on: !!a.on } } : { ok: false, error: 'Unknown setting.' };
     case 'navigate': return PAGES[a.page] ? { ok: true, args: { path: PAGES[a.page] } } : { ok: false, error: 'Unknown page.' };
     case 'suggest_next': return { ok: true, args: a.mode === 'roll' ? { mode: 'roll' } : {} }; // roll = weighted pick (points, due time, plan order, energy)
@@ -147,7 +148,7 @@ export const describeCall = (name, args = {}) => {
   switch (name) {
     case 'delete_task': return `Delete ${t}?`;
     case 'complete_task': return `Mark ${t} as done?`;
-    case 'start_day': return `Start today's lock-in for ${args.hours} hours (ends ${args.hours}h from now)?`;
+    case 'start_day': return `Start today's lock-in for ${args.hours} ${Number(args.hours) === 1 ? 'hour' : 'hours'} (ends ${args.hours}h from now)?`;
     case 'create_tasks': return `Add these ${(args.items || []).length} tasks?\n\n${(args.items || []).map((it, i) => `${i + 1}. ${it.title}${it.start ? ` at ${it.start}` : ''}${it.date ? ` (${it.date})` : ''}${it.points ? ` · ${it.points} pts` : ''}`).join('\n')}\n\nSay yes, or tell me what to change.`;
     case 'roll_unfinished': return 'Move all of today\'s unfinished tasks to tomorrow?';
     case 'auto_schedule': return `Put today's open tasks into your free time${args.writeCalendar ? ' and add them to your calendar' : ''}?`;

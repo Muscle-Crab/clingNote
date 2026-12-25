@@ -12,7 +12,7 @@
   <div v-if="shutVisible" class="ehs" role="dialog" aria-modal="true" aria-labelledby="ehs-t" data-test="eh-shutdown">
     <div class="ehs-card">
       <div class="ehs-icon" aria-hidden="true">🌙</div>
-      <h2 id="ehs-t">Your {{ hoursText }} hours are up.</h2>
+      <h2 id="ehs-t">Your {{ hoursText }} {{ hoursUnit }} {{ hoursUnit === 'hour' ? 'is' : 'are' }} up.</h2>
       <p>Session done. Start a new session whenever you're ready.</p>
       <p class="ehs-res" :class="shutMet ? 'ok' : 'miss'" data-test="eh-shut-result">{{ shut.missed ? `Missed ${shut.target} pts: apps open at ${shut.opensAtLabel}` : !(shut.target > 0) ? 'No points goal this session' : `${shutMet ? 'Goal met' : 'Goal missed'} · ${shut.earned}/${shut.target} pts${shutMet ? '' : ` · ${shutDone}/${PER_SESSION} tasks`}` }}</p>
       <p v-if="recap" class="ehs-recap" data-test="eh-shut-recap">{{ recap }}</p>
@@ -50,7 +50,7 @@ import { localYMD } from '@/utils/localDate';
 import { recapText, breaksOn } from '@/utils/gamePlan';
 import { pillState, SHUT_ROUTES, PILL_ROUTES, SEEN_KEY } from '@/utils/eightHourChrome';
 import { speak } from '@/composables/useSpeech';
-import { hoursLabel, WARN_MINUTES, SESSION_HOUR_OPTIONS } from '@/utils/eightHour';
+import { hoursLabel, hoursWord, WARN_MINUTES, SESSION_HOUR_OPTIONS } from '@/utils/eightHour';
 import { scheduleLocal } from '@/utils/localNotify';
 import { homeDayFor } from '@/utils/homeDay';
 import { lockIn } from '@/utils/lockIn';
@@ -116,7 +116,7 @@ const giveUpEnded = async () => {
   } catch (e) { console.warn('[clingLock] shut give-up', e && e.message); }
   try { window.dispatchEvent(new CustomEvent('cn:session-released')); } catch (e) { /* ignore */ }
 };
-// ── session end: the only input is how long the next session lasts (5..12 h); it starts now ──
+// ── session end: the only input is how long the next session lasts (1..12 h); it starts now ──
 // "Start next session": always offered once a session has ended (server decides: session.canStart; false only while one runs or is scheduled).
 // Goal met = points goal AND 8 tasks (eightHourCore.goalMissed).
 const PER_SESSION = core.TASKS_PER_SESSION;
@@ -141,7 +141,7 @@ watch(shutVisible, async (on) => {
 const recap = computed(() => { const s = eh.session.value; if (!shut.value || !s || nextOk.value) return '';
   let log = []; try { log = JSON.parse(localStorage.getItem('cn.gp.breakLog') || '[]'); } catch (e) { /* none */ }
   const b = breaksOn(log, eh.lock.value?.dayKey || localYMD()); return recapText({ points: shut.value.earned, sessionsDone: s.done, sessions: s.of, breaks: b.count, breakMin: b.min }); });
-const NEXT_HOUR_OPTIONS = SESSION_HOUR_OPTIONS; // whole hours 5..12; half-hour day-length prefs are rejected by the server
+const NEXT_HOUR_OPTIONS = SESSION_HOUR_OPTIONS; // whole hours 1..12; half-hour day-length prefs are rejected by the server
 const seedHours = Number(eh.hoursPref.value);
 const sch = reactive({ hours: SESSION_HOUR_OPTIONS.includes(seedHours) ? seedHours : 8, err: '' });
 const goCard = () => { router.push({ name: 'home' }).then(() => setTimeout(() => document.querySelector('[data-test="eight-hour-card"]')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 250)).catch(() => {}); };
@@ -164,6 +164,7 @@ const dismiss = () => { cele.value = null; };
 
 // ── end-of-day warnings: in-app banner at 15 and 5 min before the end; one local notification at 5 min (native iOS only, no-op on web) ──
 const hoursText = computed(() => hoursLabel(eh.dayHours.value));
+const hoursUnit = computed(() => hoursWord(eh.dayHours.value));
 const endsText = computed(() => eh.endsLabel.value);
 const warnMin = computed(() => eh.warning.value);
 const warnDismissed = ref('');

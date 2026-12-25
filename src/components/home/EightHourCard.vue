@@ -82,7 +82,7 @@ import { ref, computed, watch } from 'vue';
 import { useEightHour } from '@/composables/useEightHour';
 import { paceOf, topAlert, badgeLabel, levelOf } from '@/utils/pressure';
 import { sessionGoal } from '@/utils/sessionGoal';
-import { progressOf, countableIndexes, fmtWakeLabel, hoursLabel, taskRange } from '@/utils/eightHour';
+import { progressOf, countableIndexes, fmtWakeLabel, hoursLabel, hoursWord, taskRange } from '@/utils/eightHour';
 import core from '../../../netlify/functions/lib/eightHourCore.js';
 
 // tasks = today's stored task array (all of it; hidden recurring copies are excluded by progressOf/countable logic)
@@ -111,7 +111,7 @@ const dayKey = computed(() => eh.phaseInfo.value.dayKey || '');
 const taskTotal = computed(() => countableIndexes(props.tasks || [], dayKey.value).length);
 // Min/max tasks for the chosen hours (eightHourCore.taskRange): Start needs min <= list <= max; adding past max is blocked in HomeView.
 const range = computed(() => taskRange(eh.dayHours.value));
-const rangeLine = computed(() => `Min ${range.value.min} · max ${range.value.max} tasks for ${hl.value} hours`);
+const rangeLine = computed(() => `Min ${range.value.min} · max ${range.value.max} tasks for ${hl.value} ${hoursWord(eh.dayHours.value)}`);
 const needMore = computed(() => Math.max(0, range.value.min - taskTotal.value));
 const overBy = computed(() => Math.max(0, taskTotal.value - range.value.max));
 const inRange = computed(() => needMore.value === 0 && overBy.value === 0);

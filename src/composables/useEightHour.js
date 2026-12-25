@@ -160,9 +160,9 @@ export const savePlan = async ({ wakeTime, taskCount }) => {
 };
 // Starts a session NOW for `hours`, any time of day (the start prompt's Confirm). End = confirm time + hours.
 // No clock gate: after a session ends a new one can start right away (the server numbers it dayKey#1, #2, ...).
-// hours: whole hours 5..12 (validated on the server). opts.apps = the app counts picked for this session.
+// hours: whole hours 1..12 (validated on the server). opts.apps = the app counts picked for this session.
 export const startNow = async (hours, blocks, opts = {}) => {
-  const h = core.validSessionHours(hours) ? Number(hours) : core.validSessionHours(hoursPref.value) ? Number(hoursPref.value) : core.SESSION_HOURS.min + 3;
+  const h = core.validSessionHours(hours) ? Number(hours) : core.validSessionHours(hoursPref.value) ? Number(hoursPref.value) : 8;
   st.busy = true;
   try { const d = await call('start', { hours: h, ...(Array.isArray(blocks) && blocks.length ? { blocks } : {}), ...(opts && opts.apps ? { apps: opts.apps } : {}) }); apply(d); return d; }
   catch (e) {
@@ -225,7 +225,7 @@ export const useEightHour = () => {
     return 'Now';
   });
   // Hours of TODAY's day: the confirmed (locked) value, else the preference.
-  const dayHours = computed(() => core.clampHours(lock.value && lock.value.hours != null ? lock.value.hours : hoursPref.value));
+  const dayHours = computed(() => (lock.value && lock.value.hours != null ? core.spanHours(lock.value.hours) : core.clampHours(hoursPref.value)));
   // 15 / 5 / 0: in-app end-of-day warning currently due
   const warning = computed(() => (running.value && lock.value ? core.warningDue(lock.value.endMs, (tick.value, nowMs())) : 0));
   const stats = computed(() => st.data?.stats || core.defaultStats());

@@ -8,7 +8,10 @@
 // in the morning are frozen into the day's lock). WINDOW_MS / WINDOW_MIN are the 8h default for callers that have no hours yet.
 const DAY_HOURS = Object.freeze({ min: 3, max: 12, step: 0.5, default: 8 });
 const clampHours = (h) => { const n = Number(h); if (h === null || h === undefined || h === '' || !Number.isFinite(n)) return DAY_HOURS.default; return Math.min(DAY_HOURS.max, Math.max(DAY_HOURS.min, Math.round(n / DAY_HOURS.step) * DAY_HOURS.step)); };
-const hoursMs = (h) => clampHours(h) * 3600000;
+// A started session (or a later block) can be shorter than the 3h day-length minimum: whole/half hours 1..2.5 keep their real length.
+// Anything else is clamped exactly like the day length (3..12).
+const spanHours = (h) => { const n = Number(h); if (h !== null && h !== undefined && h !== '' && Number.isFinite(n) && n >= 1 && n < DAY_HOURS.min) return Math.round(n / 0.5) * 0.5; return clampHours(h); };
+const hoursMs = (h) => spanHours(h) * 3600000;
 // When the session ends: the moment it started, plus its length. Not midnight and not a fixed clock.
 // A later startMs, or a different length, moves the end. Stored endMs is only a fallback when the start is missing.
 const sessionEndMs = ({ startMs, hours, endMs, nowMs } = {}) => {
@@ -24,7 +27,7 @@ const sessionEndMs = ({ startMs, hours, endMs, nowMs } = {}) => {
   if (Number.isFinite(now) && now > 0) return now + hoursMs(hours);
   return 0;
 };
-const hoursLabel = (h) => { const n = clampHours(h); return Number.isInteger(n) ? `${n}` : `${Math.floor(n)}.5`; }; // "8", "6.5"
+const hoursLabel = (h) => { const n = spanHours(h); return Number.isInteger(n) ? `${n}` : `${Math.floor(n)}.5`; }; // "8", "6.5"
 const WINDOW_MS = hoursMs(DAY_HOURS.default);
 const WINDOW_MIN = DAY_HOURS.default * 60;
 const WARN_MINUTES = [15, 5];                    // in-app warnings before the day shuts down; the local notification goes out at 5
@@ -34,9 +37,9 @@ const MAX_TASKS_PER_DAY = 50;                   // 8-hour plan size safety max (
 //    (not 1/hour) keeps a default 8h day startable under the 5/day creation limit in src/config/pricing.js TASK_LIMITS.
 //  - maximum (overload cap): MAX_TASKS_PER_DAY (50), the same plan-size safety max the server already validated. Start needs min <= count <= max.
 const MIN_TASKS_PER_HOUR = 0.5;
-const taskRange = (hours) => { const h = clampHours(hours); return { hours: h, min: Math.min(MAX_TASKS_PER_DAY, Math.max(1, Math.ceil(h * MIN_TASKS_PER_HOUR))), max: MAX_TASKS_PER_DAY }; };
-// A user-started session: whole hours only, 5..12 (app picker + server check).
-const SESSION_HOURS = Object.freeze({ min: 5, max: 12, step: 1 });
+const taskRange = (hours) => { const h = spanHours(hours); return { hours: h, min: Math.min(MAX_TASKS_PER_DAY, Math.max(1, Math.ceil(h * MIN_TASKS_PER_HOUR))), max: MAX_TASKS_PER_DAY }; };
+// A user-started session: whole hours only, 1..12 (app picker + server check).
+const SESSION_HOURS = Object.freeze({ min: 1, max: 12, step: 1 });
 const validSessionHours = (h) => { const n = Number(h); return Number.isInteger(n) && n >= SESSION_HOURS.min && n <= SESSION_HOURS.max; };
 // Session met = the points earned AFTER Start reach the session's frozen goal (the one rule for unlock, settle and debt clearing).
 // Session access rule (single source, also imported by the client): a session that ends with fewer than TASKS_PER_SESSION completed
@@ -385,7 +388,7 @@ const failureNotice = (lock, s) => `You earned ${lock.earned} of ${lock.target} 
 const rewardFor = (streak) => (streak >= 30 ? '🏔️ Peak Performer' : streak >= 15 ? '🌲 Mature Tree' : streak >= 7 ? '🌳 Small Tree' : streak >= 3 ? '🌿 Sprouting Leaves' : streak >= 1 ? '🌱 Seed Starter' : '');
 
 module.exports = {
-  DAY_HOURS, clampHours, hoursMs, hoursLabel, WARN_MINUTES, warningDue,
+  DAY_HOURS, clampHours, spanHours, hoursMs, hoursLabel, WARN_MINUTES, warningDue,
   TASKS_PER_SESSION, SESSION_COOLDOWN_MS, sessionDone, cooldownUntilMs, cooldownText, SESSION_HEADS_UP,
   IMPORTANT_MISS_MS, isImportant, missedImportant, goalMissed, delayParts, delayBreakdown, waitText,
   SESSION_HOURS, validSessionHours, sessionMet, GOAL_MIN, GOAL_MAX, goalRange, clampGoal, fallbackGoal, eightTaskFloor, flooredGoal,

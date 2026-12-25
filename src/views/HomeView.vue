@@ -397,7 +397,7 @@ import { durationMs as ringDurationMs, overtimeMs as ringOvertimeMs, elapsedMs a
 import { topicKey, recordActual, setEstimateHistory, estimateHistory } from '@/utils/personalEstimate';
 import { useEightHour, clearDebtLocal, syncAfterAuth, setDayLengthHours, loadDayLengthHours, promptSeenFor, markPromptSeen } from '@/composables/useEightHour';
 import { autoOpenDayPrompt, closeDayPrompt } from '@/utils/dayPrompt';
-import { countableIndexes, taskRange, hoursLabel, validSessionHours } from '@/utils/eightHour';
+import { countableIndexes, taskRange, hoursLabel, hoursWord, validSessionHours } from '@/utils/eightHour';
 import { estimateFor, chipValues, withAiEstimate } from '@/utils/taskEstimate';
 import { requestAiEstimate } from '@/utils/aiEstimate';
 import { isDayLocked, completionKeepsInPlace, isLockError, assertTasksChangeAllowed, isShutdown, shutMessage, canPlanDay, shutDayName } from '@/utils/eightHourLock';
@@ -610,7 +610,7 @@ const planOverCap = () => {
   const plan = eh.plan.value; const ph = eh.phase.value;
   if (!plan || ph !== 'ready') return null;
   const countNow = countableIndexes(selectedDayRoutine.value || [], eh.phaseInfo.value.dayKey || '').length;
-  return capBlockMessage(countNow, 1, taskRange(eh.dayHours.value), hoursLabel(eh.dayHours.value));
+  return capBlockMessage(countNow, 1, taskRange(eh.dayHours.value), hoursLabel(eh.dayHours.value), hoursWord(eh.dayHours.value));
 };
 
 const saveSelectedDayTasks = async () => {
@@ -3886,7 +3886,7 @@ const confirmDayStart = async (hours, opts = {}) => {
     // Compat with a server that still requires plan.taskCount === list size: sync it to what is stored first (allowed in the ready phase).
     { const plan = eh.plan.value; const n = countableIndexes(selectedDayRoutine.value || [], eh.phaseInfo.value.dayKey || '').length; const r = taskRange(hours);
       if (plan && n >= 1 && n <= r.max && plan.taskCount !== n) await eh.savePlan({ wakeTime: plan.wakeTime, taskCount: n }).catch((e) => console.warn('plan sync:', e && e.message)); }
-    if (!validSessionHours(hours)) { ehStartError.value = 'Pick 5 to 12 whole hours.'; return; }
+    if (!validSessionHours(hours)) { ehStartError.value = 'Pick 1 to 12 whole hours.'; return; }
     await fetchSelectedDayRoutine(); // today's saved progress first, so the baseline is not 0 from an empty list
     const tasksNow = selectedDayRoutine.value || [];
     const preview = sessionTargetOf(tasksNow, hours, eh.stats.value).target;
@@ -3907,7 +3907,7 @@ const confirmDayStart = async (hours, opts = {}) => {
     if (opts.lock) await startHardLock({ sessionBegin: true });
     await ensureLegacyDayStarted().catch((e) => console.warn('day session:', e));
     await fetchSelectedDayRoutine();
-  } catch (e) { { const r = taskRange(hours); ehStartError.value = (e.code === 'no-tasks' || e.code === 'too-few') ? `Add at least ${r.min} task${r.min === 1 ? '' : 's'} for ${hoursLabel(r.hours)} hours, then confirm.` : e.code === 'too-many' ? `At most ${r.max} tasks for ${hoursLabel(r.hours)} hours. Remove some, then confirm.` : (e.message || 'Could not start the countdown'); } }
+  } catch (e) { { const r = taskRange(hours); ehStartError.value = (e.code === 'no-tasks' || e.code === 'too-few') ? `Add at least ${r.min} task${r.min === 1 ? '' : 's'} for ${hoursLabel(r.hours)} ${hoursWord(r.hours)}, then confirm.` : e.code === 'too-many' ? `At most ${r.max} tasks for ${hoursLabel(r.hours)} ${hoursWord(r.hours)}. Remove some, then confirm.` : (e.message || 'Could not start the countdown'); } }
   finally { ehStarting = false; ehBusy.value = false; }
 };
 

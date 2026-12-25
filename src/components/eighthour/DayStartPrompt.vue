@@ -1,5 +1,5 @@
 <template>
-  <!-- Session flow: 1) pick the session length (5..12 whole hours) 2) pick the apps to lock (seeded with the last session's apps) and Begin:
+  <!-- Session flow: 1) pick the session length (1..12 whole hours) 2) pick the apps to lock (seeded with the last session's apps) and Begin:
        the shield goes up at once. The AI sets the session's points goal at Begin (frozen on the session). -->
   <div class="dsp" role="dialog" aria-modal="true" aria-labelledby="dsp-t" data-test="day-prompt">
     <div class="dsp-card">
@@ -31,7 +31,7 @@
         <p class="dsp-sub" data-test="day-prompt-confirm-text">Your day will end at <b data-test="day-prompt-end">{{ endLabel }}</b> and the app shuts down then.</p>
         <p v-if="tasks.length" class="dsp-sub" data-test="day-prompt-target-confirm">Apps unlock at about <b>{{ goalPreview }} pts</b> earned this session.</p>
         <p v-if="laterLabel" class="dsp-sub" data-test="day-prompt-later-text">Then again <b>{{ laterLabel }}</b>. Open in between.</p>
-        <p class="dsp-fine">{{ hoursLabel(hours) }} hours, starting when you confirm. {{ laterLabel ? 'Blocks can\'t be shortened or removed today.' : 'This can\'t be changed today.' }}</p>
+        <p class="dsp-fine">{{ hoursLabel(hours) }} {{ hoursWord(hours) }}, starting when you confirm. {{ laterLabel ? 'Blocks can\'t be shortened or removed today.' : 'This can\'t be changed today.' }}</p>
         <label v-if="canLock" class="dsp-fine dsp-lock" data-test="day-prompt-lock"><input v-model="lockApps" type="checkbox" /> <span class="dsp-lock-txt">🔒 Lock <b data-test="day-prompt-apps">{{ appsLabel(apps) }}</b> until the goal · <a href="#" class="dsp-edit" data-test="day-prompt-apps-edit" @click.prevent="$emit('pick-apps')">Edit</a></span></label>
         <p v-if="error" class="dsp-err" role="alert" data-test="day-prompt-error">{{ error }}</p>
         <div class="dsp-row">
@@ -46,7 +46,7 @@
 
 <script setup>
 import { computed, ref, reactive, onBeforeUnmount } from 'vue';
-import { SESSION_HOUR_OPTIONS, BLOCK_HOUR_OPTIONS, hoursLabel, hoursMs, fmtClock, nextAt } from '@/utils/eightHour';
+import { SESSION_HOUR_OPTIONS, BLOCK_HOUR_OPTIONS, hoursLabel, hoursWord, hoursMs, fmtClock, nextAt } from '@/utils/eightHour';
 import core from '../../../netlify/functions/lib/eightHourCore.js';
 import { appsLabel } from '@/utils/sessionApps';
 import { taskPoints } from '@/utils/sessionGoal';

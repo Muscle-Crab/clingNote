@@ -152,9 +152,9 @@ const call = async (db, body, extra = {}) => { const r = await handler(ev(body),
   f = mkFetch('not json', true, 'not json'); db = seed(); r = await call(db, { action: 'start', hours: 5 }, { fetch: f, apiKey: 'k' }); eq([r.code, r.body.lock.estimateSource, r.body.lock.targetSource], [200, 'heuristic', 'fallback'], 'garbage falls back');
   // AI that never answers => timeout, fallback
   { const hang = async () => new Promise(() => {}); db = seed(); const t0 = Date.now(); r = await call(db, { action: 'start', hours: 5 }, { fetch: hang, apiKey: 'k', aiTimeoutMs: 50 }); ok(r.code === 200 && r.body.lock.targetSource === 'fallback', 'hung AI falls back'); ok(Date.now() - t0 < 5000, 'timeout bounded'); }
-  // hours validation: 5..12 whole hours only
-  for (const h of [4, 13, 6.5, 0, -1, 'x']) { db = seed(); r = await call(db, { action: 'start', hours: h }); eq([r.code, r.body.code], [400, 'bad-hours'], `hours ${h} refused`); }
-  for (const h of [5, 12]) { db = mkDb({ 'eightHour/u1': { plan: { wakeTime: '07:00', tz: TZ, taskCount: 6 } }, 'weeklyRoutines/u1_Fri': { tasks: Array.from({ length: 6 }, (_, n) => T('h'.repeat(n + 1))) } }); r = await call(db, { action: 'start', hours: h }); eq([r.code, r.body.lock.hours], [200, h], `hours ${h} ok`); }
+  // hours validation: 1..12 whole hours only
+  for (const h of [0.5, 13, 6.5, 0, -1, 'x']) { db = seed(); r = await call(db, { action: 'start', hours: h }); eq([r.code, r.body.code], [400, 'bad-hours'], `hours ${h} refused`); }
+  for (const h of [1, 2, 5, 12]) { db = mkDb({ 'eightHour/u1': { plan: { wakeTime: '07:00', tz: TZ, taskCount: 6 } }, 'weeklyRoutines/u1_Fri': { tasks: Array.from({ length: 6 }, (_, n) => T('h'.repeat(n + 1))) } }); r = await call(db, { action: 'start', hours: h }); eq([r.code, r.body.lock.hours], [200, h], `hours ${h} ok`); }
   // lock-in is opt-in: off (missing/false) => 403 + no lock written; skipped for today => 403; skip for another date => starts
   db = seed(); db.store['users/u1'] = { isPro: true }; r = await call(db, { action: 'start', hours: 5 }); eq([r.code, r.body.code, !!db.store['eightHour/u1'].lock], [403, 'lock-in-off', false], 'default off');
   db = seed(); db.store['users/u1'] = { isPro: true, lockInEnabled: false }; r = await call(db, { action: 'start', hours: 5 }); eq([r.code, r.body.code], [403, 'lock-in-off']);

@@ -31,7 +31,7 @@ ok(previewDayTarget(plan, 8, {}).target === t8.target, 'deterministic (locked on
 const srv = core.dailyTarget(plan.map((t) => ({ points: t.points, minutes: t.estimateMin })), {}, 8 * 60);
 ok(srv.target === t8.target, 'client preview == server lock formula');
 // hours clamped to 3..12 (user's setting)
-ok(previewDayTarget(plan, 50, {}).hours === 12 && previewDayTarget(plan, 1, {}).hours === 3, 'hours clamped');
+ok(previewDayTarget(plan, 50, {}).hours === 12 && previewDayTarget(plan, 1, {}).hours === 1 && previewDayTarget(plan, 0.5, {}).hours === 3, 'hours clamped (1h session kept, below 1h -> 3)');
 ok(previewDayTarget([], 8, {}).total === 0, 'no tasks');
 const done = { title: 'Done', estimateMin: 60, points: 100, completed: true };
 const left = { title: 'Left', estimateMin: 30, points: 20, completed: false };

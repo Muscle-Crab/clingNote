@@ -109,7 +109,7 @@ const aiSessionGoal = async (tasksBefore, hours, totalPoints, deps) => {
   const g = Number(x && x.goalPoints); return Number.isFinite(g) && g > 0 ? core.clampGoal(g, totalPoints) : null;
 };
 const aiAllowed = async (ctx, apiKey) => { if (!apiKey) return false; try { const u = await ctx.db.doc(`users/${ctx.uid}`).get(); return u.exists && u.data().aiConsent === true; } catch (e) { return false; } };
-const publicLock = (l) => (l ? { hours: core.clampHours(l.hours), dayKey: l.dayKey, dayName: l.dayName, tz: l.tz, wakeTime: l.wakeTime, startMs: l.startMs, endMs: l.endMs, taskCount: l.taskCount, plannedCount: l.plannedCount,
+const publicLock = (l) => (l ? { hours: core.spanHours(l.hours), dayKey: l.dayKey, dayName: l.dayName, tz: l.tz, wakeTime: l.wakeTime, startMs: l.startMs, endMs: l.endMs, taskCount: l.taskCount, plannedCount: l.plannedCount,
   points: l.points, ids: Array.isArray(l.ids) ? l.ids : null, indexes: Array.isArray(l.indexes) ? l.indexes : null, totalPoints: l.totalPoints, target: l.target, targetSource: l.targetSource, goal: l.goal || null, apps: l.apps || null, estimateSource: l.estimateSource, earned: l.earned || 0, done: l.done || 0, settled: !!l.settled, session: l.session || null, graceUntilMs: Number(l.graceUntilMs) || 0,
   index: core.blockIndex(l), scheduled: !!l.scheduled, pending: core.pendingOf(l).map((b) => ({ dayKey: b.dayKey, index: b.index, startMs: b.startMs, endMs: b.endMs, hours: b.hours })) } : null);
 // What firestore.rules read: startAt/endAt bound the edit lock, shutUntil the read-only hard stop (= endMs while a later block is pending).
@@ -189,7 +189,7 @@ const beginBlock = async (ctx, doc, { hours, startMs, endMs, dayKey, index, pend
   if (rows.length > range.max) { if (strict) throw fail(409, `At most ${range.max} tasks per day.`, { code: 'too-many' }); rows = rows.slice(0, range.max); }
   if (strict) {
     if (rows.length === 0) throw fail(409, `Add at least ${range.min} task${range.min === 1 ? '' : 's'} for today first.`, { code: 'no-tasks' });
-    if (rows.length < range.min) throw fail(409, `Need at least ${range.min} tasks for ${core.hoursLabel(hours)} hours; you have ${rows.length}.`, { code: 'too-few' });
+    if (rows.length < range.min) throw fail(409, `Need at least ${range.min} tasks for ${core.hoursLabel(hours)} ${core.hoursLabel(hours) === '1' ? 'hour' : 'hours'}; you have ${rows.length}.`, { code: 'too-few' });
   }
   const stats = { ...core.defaultStats(), ...(doc.stats || {}) };
 
@@ -282,7 +282,7 @@ const actions = {
     return view(withSession(doc, await userDoc(ctx), ctx.now), ctx.now);
   },
 
-  // "Start new session" from the shutdown screen: same as start (begins NOW, any time of day), same 5..12 whole-hour rule.
+  // "Start new session" from the shutdown screen: same as start (begins NOW, any time of day), same 1..12 whole-hour rule.
   // Kept as its own action for older clients; there is no session cap and no clock window any more.
   async nextSession(ctx, body = {}) {
     const doc = await settleIfOver(ctx, await loadDoc(ctx), ctx.now);
@@ -346,7 +346,7 @@ const actions = {
     // The session starts NOW (server clock), whatever the time of day. The first session of a calendar day (index 0) snapshots the day's
     // tasks with the task-range check; a later one the same day (index 1, 2, ...) locks the still-open tasks. body.autoWake is ignored
     // (the B44 wake-time auto-lock was removed: no session starts on a clock time).
-    // A user-started session is whole hours, 5..12 (core.validSessionHours); anything else is refused, not clamped.
+    // A user-started session is whole hours, 1..12 (core.validSessionHours); anything else is refused, not clamped.
     if (!body.blockHours && body.hours == null) body = { ...body, hours: core.validSessionHours(ud.dayLengthHours) ? Number(ud.dayLengthHours) : 8 };
     if (!body.blockHours && !core.validSessionHours(body.hours)) throw fail(400, `Pick ${core.SESSION_HOURS.min} to ${core.SESSION_HOURS.max} whole hours.`, { code: 'bad-hours' });
     const hours = body.blockHours ? (core.clampBlockHours(body.hours == null ? (doc.lock && doc.lock.hours) : body.hours) || 1) : Number(body.hours);

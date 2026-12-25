@@ -1,4 +1,4 @@
-// fix/session-lock: per-session app lock. 5..12 h sessions, apps picked per session (pre-filled with the last-used selection),
+// fix/session-lock: per-session app lock. 1..12 h sessions, apps picked per session (pre-filled with the last-used selection),
 // shield up at Begin, AI/fallback points goal frozen at Begin, unlock only when post-Start points reach the goal, missed goal = debt hold.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -26,11 +26,11 @@ const T = (title, extra = {}) => ({ title: `ZZTEST ${title}`, size: 'm', complet
 const day = (db) => db.store['weeklyRoutines/u1_Fri'];
 const finish = (db, i) => { Object.assign(day(db).tasks[i], { completed: true, completedAt: clock }); day(db).updatedAt = new Ts(clock); };
 
-await t('session hours: whole hours 5..12 only (client + server rule)', () => {
-  assert.deepEqual(core.SESSION_HOURS, { min: 5, max: 12, step: 1 });
-  for (const h of [5, 8, 12]) assert.equal(core.validSessionHours(h), true);
-  for (const h of [4, 13, 6.5, 0, null, undefined, NaN, 'x']) assert.equal(core.validSessionHours(h), false, String(h));
-  assert.deepEqual(EH.SESSION_HOUR_OPTIONS.map((o) => (typeof o === 'object' ? o.value : o)), [5, 6, 7, 8, 9, 10, 11, 12]);
+await t('session hours: whole hours 1..12 only (client + server rule)', () => {
+  assert.deepEqual(core.SESSION_HOURS, { min: 1, max: 12, step: 1 });
+  for (const h of [1, 2, 3, 4, 5, 8, 12]) assert.equal(core.validSessionHours(h), true);
+  for (const h of [0.5, 13, 6.5, 0, null, undefined, NaN, 'x']) assert.equal(core.validSessionHours(h), false, String(h));
+  assert.deepEqual(EH.SESSION_HOUR_OPTIONS.map((o) => (typeof o === 'object' ? o.value : o)), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
 });
 
 await t('goal: deterministic fallback from tasks-before + hours, clamped (20..open points, step 5)', () => {
@@ -105,8 +105,8 @@ await t('server: missed goal => debt hold until a LATER session meets its goal',
 await t('server: bad hours refused (start + nextSession)', async () => {
   const db = mkDb({ 'weeklyRoutines/u1_Fri': { tasks: [T('a'), T('b'), T('c'), T('d')] } });
   clock = at('2026-10-23T12:00:00Z'); await call(db, { action: 'plan', taskCount: 4, tz: TZ });
-  for (const h of [2, 4, 13, 7.5]) { const r = await call(db, { action: 'start', hours: h }); assert.deepEqual([r.code, r.body.code], [400, 'bad-hours'], `start ${h}`); }
-  const r = await call(db, { action: 'nextSession', hours: 3 }); assert.deepEqual([r.code, r.body.code], [400, 'bad-hours'], 'nextSession uses the same rule');
+  for (const h of [0.5, 13, 7.5]) { const r = await call(db, { action: 'start', hours: h }); assert.deepEqual([r.code, r.body.code], [400, 'bad-hours'], `start ${h}`); }
+  const r = await call(db, { action: 'nextSession', hours: 0 }); assert.deepEqual([r.code, r.body.code], [400, 'bad-hours'], 'nextSession uses the same rule');
 });
 
 await t('last-used apps: picker seed + what Begin records', () => {
