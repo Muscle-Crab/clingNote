@@ -7,6 +7,8 @@ import { RC_ENTITLEMENT, IAP_PRODUCTS, planIdForProduct } from '@/config/iap';
 import { clearProCache, setRcPro, rcProActive, loadUserDoc } from '@/composables/usePro';
 import { customerInfoOf } from '@/utils/customerInfo';
 import { toRaw } from 'vue';
+import { reportAdPaidSource } from '@/utils/clingAdPaid';
+import { beginExternalActivity } from '@/utils/clingDailyAppOpen';
 
 let mod = null; let configured = false; let currentUid = null;
 const sdk = async () => mod || (mod = await import('@revenuecat/purchases-capacitor'));
@@ -27,8 +29,16 @@ export async function manageSubscriptions() {
 }
 export async function refreshCustomerInfo() {
   if (!configured || !currentUid) return false;
-  try { const { Purchases } = await sdk(); const { customerInfo } = await Purchases.getCustomerInfo(); applyCustomerInfo(customerInfo); return entitlementActive(customerInfo); }
-  catch (e) { console.warn('RevenueCat customerInfo failed', e?.message || e); return false; }
+  const uid = currentUid;
+  try {
+    const { Purchases } = await sdk(); const { customerInfo } = await Purchases.getCustomerInfo();
+    if (currentUid === uid) {
+      applyCustomerInfo(customerInfo);
+      if (!customerInfoOf(customerInfo)) reportAdPaidSource(uid, 'rc', 'error');
+    }
+    return entitlementActive(customerInfo);
+  }
+  catch (e) { reportAdPaidSource(uid, 'rc', 'error'); console.warn('RevenueCat customerInfo failed', e?.message || e); return false; }
 }
 
 let initPromise = null; // single in-flight configure(): the auth listener and the paywall can both call initIap() at start-up
@@ -48,12 +58,15 @@ export async function initIap() {
 
 // Called from the global Firebase auth listener. app_user_id === Firebase uid (never an email).
 export async function identifyIapUser(user) {
-  if (!(await initIap())) return;
+  let ready = false;
+  try { ready = await initIap(); } catch (e) { if (user?.uid) reportAdPaidSource(user.uid, 'rc', 'error'); throw e; }
+  if (!ready) { if (user?.uid) reportAdPaidSource(user.uid, 'rc', 'error'); return; }
   const { Purchases } = await sdk();
   try {
     if (user?.uid) { if (currentUid !== user.uid) { await Purchases.logIn({ appUserID: user.uid }); currentUid = user.uid; } }
     else if (currentUid) { await Purchases.logOut(); currentUid = null; setRcPro(null, false); }
   } catch (e) { console.warn('RevenueCat identify failed', e?.message || e); }
+  if (user?.uid && currentUid !== user.uid) reportAdPaidSource(user.uid, 'rc', 'error');
   if (user?.uid && currentUid === user.uid) {
     await refreshCustomerInfo(); // launch / after login
     try { await syncEntitlement(user); } catch (e) { console.warn('RevenueCat sync failed', e?.message || e); }
@@ -97,6 +110,10 @@ export async function syncEntitlement(user) {
 }
 
 export async function purchase(user, plan) {
+  const endAppOpenHold = beginExternalActivity();
+  try { return await purchaseInner(user, plan); } finally { endAppOpenHold(); }
+}
+async function purchaseInner(user, plan) {
   if (!user?.uid) return { ok: false, error: 'Sign in before purchasing.' };
   // logIn(Firebase uid) BEFORE the sheet. Otherwise the receipt is stored on an anonymous RevenueCat id and revenuecat-sync cannot see it.
   try { await identifyIapUser(user); } catch (e) { return { ok: false, error: 'Could not link this purchase to your account. Try again.' }; }
@@ -119,6 +136,10 @@ export async function purchase(user, plan) {
 }
 
 export async function restore(user) {
+  const endAppOpenHold = beginExternalActivity();
+  try { return await restoreInner(user); } finally { endAppOpenHold(); }
+}
+async function restoreInner(user) {
   if (!user?.uid) return { ok: false, error: 'Sign in before restoring.' };
   if (!(await initIap())) return { ok: false, error: 'Purchases are unavailable right now.' };
   try { await identifyIapUser(user); } catch (e) { return { ok: false, error: 'Could not link purchases to your account. Try again.' }; }
@@ -134,3 +155,31 @@ export async function restore(user) {
   } catch (e) { return { ok: false, error: e?.message || 'Restore failed.' }; }
 }
 export { IAP_PRODUCTS };
+
+/** App Open only: invalidate RevenueCat's persisted cache and read this user's entitlements from the network.
+ * true = confirmed free. false = paid, offline, wrong user, timeout or any other unknown result. */
+export async function freshAppOpenRevenueCatFree(uid, timeoutMs = 5000) {
+  if (!uid || !iapAvailable()) return false;
+  let expired = false;
+  let timer = null;
+  const work = (async () => {
+    if (!(await initIap())) return false;
+    const { Purchases } = await sdk();
+    if (expired || currentUid !== uid) return false;
+    const id = async () => { const r = await Purchases.getAppUserID(); return typeof r === 'string' ? r : r && r.appUserID; };
+    if ((await id()) !== uid || expired) return false;
+    if (typeof Purchases.invalidateCustomerInfoCache !== 'function') return false;
+    await Purchases.invalidateCustomerInfoCache();
+    if (expired || currentUid !== uid) return false;
+    const info = customerInfoOf(await Purchases.getCustomerInfo());
+    if (expired || currentUid !== uid) return false;
+    if (!info || !info.entitlements || !info.entitlements.active || typeof info.entitlements.active !== 'object') return false;
+    if ((await id()) !== uid || expired) return false;
+    return !entitlementActive(info);
+  })().catch(() => false);
+  try {
+    return await Promise.race([work, new Promise((resolve) => { timer = setTimeout(() => { expired = true; resolve(false); }, timeoutMs); })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}

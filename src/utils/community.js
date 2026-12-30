@@ -104,7 +104,7 @@ export const createRateLimiter = (cfg = RATE, store = null) => {
 
 // ── Share
 export const postLink = (id) => `${SHARE_BASE}/community?post=${String(id).replace(/[^A-Za-z0-9_-]/g, '')}`;
-export const shareTextFor = (post) => { const t = (post.title || post.text || 'My progress').slice(0, 140); return `${t} — on ClingNote Community`; };
+export const shareTextFor = (post) => { const t = (post.title || post.text || 'My progress').slice(0, 140); return `${t} — on ClingNote Community. Get the ClingNote app: https://apps.apple.com/app/id6826148686`; };
 
 // ── Notifications
 export const notifText = (type, name, extra = '') => {

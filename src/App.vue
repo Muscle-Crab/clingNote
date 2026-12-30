@@ -19,7 +19,9 @@ import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from '@/firebaseConfig';
 import { resumePush } from '@/composables/useFcm';
 import { syncCalendarNow, initCalendarSync } from '@/composables/useCalendarSync';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
+import { useAdEligibility } from '@/composables/useAdEligibility';
+import { installDailyAppOpen } from '@/utils/clingAppOpenController';
 import navi from '@/components/nav.vue';
 import SubpageHero from '@/components/ui/SubpageHero.vue';
 import AiConsentModal from '@/components/AiConsentModal.vue';
@@ -71,6 +73,10 @@ let mo = null;
 onMounted(() => { try { onAuthStateChanged(auth, (u) => { uid.value = u ? u.uid : null; }); } catch (e) { /* ignore */ }
   const sync = () => { shutOn.value = !!document.querySelector('[data-test="eh-shutdown"]'); }; mo = new MutationObserver(sync); mo.observe(document.body, { childList: true, subtree: true }); sync(); });
 onBeforeUnmount(() => mo && mo.disconnect());
+// Daily first-open App Open ad (native iOS, free users only; invisible, adds no UI).
+const appOpenRouter = useRouter();
+const appOpenEligibility = useAdEligibility();
+onMounted(() => { installDailyAppOpen({ router: appOpenRouter, confirmedFree: () => appOpenEligibility.appOpenFree(), refreshConfirmedFree: () => appOpenEligibility.refreshAppOpenFree(), subscribePaidStatus: (fn) => appOpenEligibility.subscribeAppOpen(fn), currentUid: () => (auth.currentUser && auth.currentUser.uid) || null }).catch(() => {}); });
 // Returning users who already turned push on get the foreground handler back (never prompts).
 onMounted(() => { try { onAuthStateChanged(auth, (u) => { if (u) resumePush(); }); } catch (e) { /* ignore */ } });
 // Calendar sync (Settings, off by default; iOS app only): sync on sign-in and whenever the app comes back to the foreground (throttled).

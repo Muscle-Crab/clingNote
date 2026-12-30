@@ -98,7 +98,7 @@ export const liveWindow = (windows, nowMs) => (windows || []).find((w) => w.star
 // selected app opens, including a higher raw price and an app with no Screen Time reading.
 // Before the goal, a higher price stays locked. Points are not spent. The between-session delay
 // (wait.untilMs) still keeps the vault shut. The session timer does not gate a price the bank reached.
-export const vaultView = ({ apps = [], days = {}, todayYmd = '', points = 0, priced = null, report = null, priceCap = 0, debt = false, windows = [], nowMs = Date.now(), wait = null, bought = [], accessOpen = false } = {}) => {
+export const vaultView = ({ apps = [], days = {}, todayYmd = '', points = 0, bonusMin = 0, priced = null, report = null, priceCap = 0, debt = false, windows = [], nowMs = Date.now(), wait = null, bought = [], accessOpen = false } = {}) => {
   const held = !!(wait && Number(wait.untilMs) > nowMs);
   const p = Math.max(0, Number(points) || 0);   const ids = new Set((apps || []).map((a) => a.id));
   const goalMet = sessionGoalReached(p, priceCap);
@@ -114,7 +114,8 @@ export const vaultView = ({ apps = [], days = {}, todayYmd = '', points = 0, pri
   });
   const openCount = items.filter((a) => a.open).length;
   const next = goalMet ? undefined : items.find((a) => !a.awaiting && a.price != null && p < a.price);
-  const earned = timeEarnedMin(p); const used = Math.min(earned, spentMin(windows, nowMs));
+  // bonusMin: app-time minutes earned from rewarded task-milestone videos (utils/clingRewarded.js), today only.
+  const earned = timeEarnedMin(p) + Math.max(0, Math.floor(Number(bonusMin) || 0)); const used = Math.min(earned, spentMin(windows, nowMs));
   const leftMin = Math.max(0, Math.floor(earned - used));
   const live = liveWindow(windows, nowMs);
   const liveLeftMin = live ? Math.max(0, Math.ceil((live.endMs - nowMs) / 60000)) : 0;
