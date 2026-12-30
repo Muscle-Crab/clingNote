@@ -12,21 +12,19 @@
 // Local preview on the website: add ?adsPreview=1 (never enabled otherwise on the web).
 // Native iOS (AdMob plugin installed): a real AdMob banner with the live ClingNote banner ID is shown above the
 // bottom tab bar instead, and this placeholder is hidden (it comes back only if the real banner cannot be shown).
-import { computed, ref, watch, onBeforeUnmount } from 'vue';
-import { admobAvailable, acquireLiveBanner, releaseLiveBanner } from '@/utils/clingAdmob';
+import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue';
+import { admobAvailable, acquireLiveBanner, releaseLiveBanner, retryLiveBanner, hideLiveBannerIfBlocked } from '@/utils/clingAdmob';
 import { HOUSE_ADS } from '@/utils/houseAds';
 import { isNativeIOS } from '@/utils/platform';
-import { proNow } from '@/composables/usePro';
-import { onAuthStateChanged } from 'firebase/auth';
-import { auth } from '@/firebaseConfig';
-const signedIn = ref(!!auth.currentUser);
-try { onAuthStateChanged(auth, (u) => { signedIn.value = !!u; }); } catch (e) { /* ignore */ }
+import { useAdEligibility } from '@/composables/useAdEligibility';
+const adEligibility = useAdEligibility();
 
+const AD_BANNER_RETRY_MS = 30000;
 const props = defineProps({ slot: { type: Number, default: 0 } });
 const preview = (() => { try { return new URLSearchParams(location.search).get('adsPreview') === '1'; } catch (e) { return false; } })();
 const ORDER = [0, 2, 1];
 const ad = computed(() => HOUSE_ADS[ORDER[props.slot % ORDER.length]]);
-const show = computed(() => (isNativeIOS() || preview) && !!signedIn.value && !proNow.value);
+const show = computed(() => (isNativeIOS() || preview) && adEligibility.free.value && adEligibility.allows());
 // The "Ad · Test" strip is for web / local preview only. In the native iOS app, if the real AdMob banner
 // is not showing (not ready, failed, or plugin missing), the slot stays empty instead of showing a placeholder.
 const placeholderAllowed = !isNativeIOS();
@@ -35,9 +33,15 @@ let holding = false;
 const nativeWanted = computed(() => show.value && admobAvailable());
 watch(nativeWanted, async (w) => {
   if (w && !holding) { holding = true; const ok = await acquireLiveBanner(); if (holding) nativeBanner.value = !!ok; }
-  else if (!w && holding) { holding = false; nativeBanner.value = false; releaseLiveBanner(); }
-}, { immediate: true });
-onBeforeUnmount(() => { if (holding) { holding = false; releaseLiveBanner(); } });
+  else if (!w && holding) { holding = false; nativeBanner.value = false; releaseLiveBanner(); hideLiveBannerIfBlocked(); }
+}, { immediate: true, flush: 'sync' });
+let retryTimer = null;
+onMounted(() => {
+  retryTimer = setInterval(async () => {
+    if (holding && !nativeBanner.value && adEligibility.allows()) { const ok = await retryLiveBanner(); if (holding) nativeBanner.value = !!ok; }
+  }, AD_BANNER_RETRY_MS);
+});
+onBeforeUnmount(() => { clearInterval(retryTimer); if (holding) { holding = false; releaseLiveBanner(); } });
 </script>
 
 <style scoped>
