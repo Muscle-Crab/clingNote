@@ -509,6 +509,72 @@ service cloud.firestore {
         && (!('at' in request.resource.data) || request.resource.data.at is timestamp);
     }
 
+    // ===== ClingNote Team (bot workspace) BEGIN =====
+    // Hidden Team section. Separate from personal ClingNote collections.
+    // Humans read workspaces they belong to. All Team writes are server-only
+    // (Netlify Admin SDK). Bots never receive Firebase credentials.
+    // Keep this block intact when merging with Phase 0 rules work.
+    function teamHumanMember(workspaceId) {
+      let path = /databases/$(database)/documents/botWorkspaces/$(workspaceId)/members/$(request.auth.uid);
+      return isAuthenticated() && exists(path)
+        && get(path).data.get('type', '') == 'human'
+        && get(path).data.get('status', '') == 'active';
+    }
+
+    match /botWorkspaces/{workspaceId} {
+      allow read: if teamHumanMember(workspaceId);
+      allow write: if false;
+
+      match /members/{memberId} {
+        allow read: if teamHumanMember(workspaceId);
+        allow write: if false;
+      }
+      match /projects/{projectId} {
+        allow read: if teamHumanMember(workspaceId);
+        allow write: if false;
+      }
+      match /tickets/{ticketId} {
+        allow read: if teamHumanMember(workspaceId);
+        allow write: if false;
+        match /handoffs/{handoffId} {
+          allow read: if teamHumanMember(workspaceId);
+          allow write: if false;
+        }
+      }
+      match /botStatus/{botId} {
+        allow read: if teamHumanMember(workspaceId);
+        allow write: if false;
+      }
+      match /pools/{accountId} {
+        allow read: if teamHumanMember(workspaceId);
+        allow write: if false;
+      }
+      match /leases/{leaseId} {
+        allow read: if teamHumanMember(workspaceId);
+        allow write: if false;
+      }
+    }
+
+    match /botUserWorkspaces/{uid} {
+      allow read: if isOwner(uid);
+      allow write: if false;
+      match /workspaces/{workspaceId} {
+        allow read: if isOwner(uid);
+        allow write: if false;
+      }
+    }
+
+    // Server-only Team secrets, tokens, leases fencing material, outbox, idempotency.
+    match /botInvites/{hash} { allow read, write: if false; }
+    match /botPairings/{hash} { allow read, write: if false; }
+    match /botApiKeys/{hash} { allow read, write: if false; }
+    match /botWebhookSecrets/{botId} { allow read, write: if false; }
+    match /botLeaseSecrets/{leaseId} { allow read, write: if false; }
+    match /botIdempotency/{id} { allow read, write: if false; }
+    match /botOutbox/{id} { allow read, write: if false; }
+    match /botDigests/{id} { allow read, write: if false; }
+    // ===== ClingNote Team (bot workspace) END =====
+
     // Default deny all other collections
     match /{document=**} {
       allow read, write: if false;
