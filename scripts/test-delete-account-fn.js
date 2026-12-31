@@ -16,6 +16,7 @@ const lib = require(path.join(__dirname, '../netlify/functions/lib/accountDeleti
     ['recursive:users/' + UID, 'doc:publicProfiles/' + UID, 'doc:streaks/' + UID, 'doc:userSettings/' + UID, 'doc:discipline/' + UID, 'doc:userRanks/' + UID, 'doc:badges/' + UID,
       'doc:monthlyStats/2026-11/users/' + UID, 'doc:monthlyStats/2026-11/private/' + UID, 'doc:monthlyStats/2024-01/users/' + UID,
       'idPrefix:weeklyRoutines', 'idPrefix:wontDoTasks', 'idPrefix:dailyReports', 'where:posts', 'where:rooms', 'where:meals', 'where:icsTokens',
+      'storagePrefix:users/' + UID + '/', 'storagePrefix:community/' + UID + '/',
       'storagePrefix:avatars/' + UID, 'storagePrefix:task_images/' + UID + '_', 'storagePrefix:task_files/' + UID + '_',
       'storagePrefix:mealImages/' + UID + '_', 'storagePrefix:uploads/' + UID + '_', 'scrubComments:undefined', 'postMedia:undefined'].forEach((x) => assert.ok(steps.includes(x), 'missing ' + x));
     assert.throws(() => lib.buildDeletionPlan('../users/x', NOW)); assert.throws(() => lib.buildDeletionPlan('', NOW));
@@ -68,6 +69,12 @@ const lib = require(path.join(__dirname, '../netlify/functions/lib/accountDeleti
   await t('storage path is derived from a post mediaUrl (only uploads/ is deleted by the executor)', () => {
     assert.equal(lib.storagePathFromUrl('https://firebasestorage.googleapis.com/v0/b/x.appspot.com/o/uploads%2Fmy%20pic.png?alt=media&token=t'), 'uploads/my pic.png');
     assert.equal(lib.storagePathFromUrl(''), null); assert.equal(lib.storagePathFromUrl('https://example.com/a.png'), null);
+  });
+  await t('account deletion only treats owned storage paths as deletable', () => {
+    assert.equal(lib.isOwnedStoragePath('uploads/' + UID + '_1_pic.png', UID), true);
+    assert.equal(lib.isOwnedStoragePath('users/' + UID + '/uploads/aa.jpg', UID), true);
+    assert.equal(lib.isOwnedStoragePath('uploads/otherUser999999_1_pic.png', UID), false);
+    assert.equal(lib.isOwnedStoragePath('uploads/my pic.png', UID), false);
   });
   await t('OneSignal + RevenueCat: skipped without keys, correct REST DELETE with keys, failure never blocks', async () => {
     const calls = []; const f = (status) => async (url, o) => { calls.push({ url, o }); return { ok: status < 300, status }; };

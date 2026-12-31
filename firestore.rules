@@ -147,12 +147,40 @@ service cloud.firestore {
       allow delete: if isOwner(userId) || isAdmin();
     }
 
+    // Room media must belong to the author: legacy uploads/{uid}_... or users/{uid}/uploads/...
+    function ownRoomMediaUrl(url) {
+      return url is string && url.size() <= 2048 && (
+        url == ''
+        || url.matches('https://firebasestorage\\.googleapis\\.com/v0/b/[A-Za-z0-9._-]+/o/uploads%2F' + request.auth.uid + '_.*')
+        || url.matches('https://firebasestorage\\.googleapis\\.com/v0/b/[A-Za-z0-9._-]+/o/users%2F' + request.auth.uid + '%2Fuploads%2F[A-Za-z0-9._-]+.*')
+      );
+    }
+    function ownRoomMediaRef(ref) {
+      return ref == null || (ref is map
+        && ref.keys().hasOnly(['v', 'key', 'name', 'contentType', 'size'])
+        && ref.key is string
+        && ref.key.matches('users/' + request.auth.uid + '/uploads/[A-Za-z0-9._-]+')
+        && (!('name' in ref) || (ref.name is string && ref.name.size() <= 200))
+        && (!('contentType' in ref) || (ref.contentType is string && ref.contentType.size() <= 100))
+        && (!('size' in ref) || (ref.size is int && ref.size >= 0 && ref.size <= 10 * 1024 * 1024))
+        && (!('v' in ref) || ref.v == 1));
+    }
+    function postMediaOk() {
+      return (!('mediaUrl' in request.resource.data) || ownRoomMediaUrl(request.resource.data.mediaUrl))
+        && (!('mediaRef' in request.resource.data) || ownRoomMediaRef(request.resource.data.mediaRef));
+    }
+    function postMediaUnchanged() {
+      return request.resource.data.get('mediaUrl', '') == resource.data.get('mediaUrl', '')
+        && request.resource.data.get('mediaRef', null) == resource.data.get('mediaRef', null);
+    }
+
     // Posts collection
     match /posts/{postId} {
       allow read: if isAuthenticated();
-      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid && postMediaOk();
       allow update: if isAuthenticated() && (
-        (resource.data.userId == request.auth.uid && request.resource.data.userId == request.auth.uid)
+        (resource.data.userId == request.auth.uid && request.resource.data.userId == request.auth.uid
+          && (postMediaUnchanged() || postMediaOk()))
         || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['comments', 'reactions', 'readComments'])
             && commentsChangeOk() && ownMapKeyOnly('reactions') && ownMapKeyOnly('readComments')));
       allow delete: if isAuthenticated() && (request.auth.uid == resource.data.userId
