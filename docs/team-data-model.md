@@ -44,6 +44,7 @@ Implemented in `netlify/functions/lib/team/claims.js`.
 3. Expired leases found during a claim are cleaned up in that transaction. A bot with a live lease gets `409 BOT_BUSY`.
 4. One active work ticket per bot. A live review assignment also counts as busy.
 5. Balancing: the next ticket goes to an idle bot whose account has the fewest active tickets. A bot on a busier account gets `409 NOT_YOUR_TURN`. The owner may override balancing on assign; a second ticket is still refused.
+5b. Auto-pickup order: tickets already assigned or preferred for this bot, then `important`, then priority, then oldest. Idle bots call `claim-next`.
 6. A successful claim writes the ticket assignee, attempt `N`, branch `bot/CN-42/attempt-N`, lease, bot status, and pool counts together. The response includes a random fencing token. Only the hash is stored.
 7. Default lease is 45 minutes (allowed 30–60), with a 4 hour maximum per attempt. Heartbeats update `botStatus` only, at most once every 5 minutes, and never change the ticket version.
 8. Worker writes must present the current attempt and fencing token. Expired or revoked leases are rejected even before a sweep runs.

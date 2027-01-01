@@ -165,6 +165,9 @@ function sortTickets(tickets, botId) {
     const aMine = a.data.assigneeBotId === botId || a.data.preferredBotId === botId ? 0 : 1;
     const bMine = b.data.assigneeBotId === botId || b.data.preferredBotId === botId ? 0 : 1;
     if (aMine !== bMine) return aMine - bMine;
+    const aImp = a.data.important ? 0 : 1;
+    const bImp = b.data.important ? 0 : 1;
+    if (aImp !== bImp) return aImp - bImp;
     const pr = (PRIORITY_RANK[a.data.priority] ?? 9) - (PRIORITY_RANK[b.data.priority] ?? 9);
     if (pr) return pr;
     return (toMs(a.data.createdAt) || 0) - (toMs(b.data.createdAt) || 0);
@@ -556,5 +559,5 @@ async function forceRelease(db, { workspaceId, botId, nowMs = Date.now(), reason
 
 module.exports = {
   claimNext, claimTicket, assignTicket, heartbeat, releaseLease, expireLease, sweepExpired, forceRelease,
-  assertLease, leaseExpired, payloadHash, PRIORITY_RANK,
+  assertLease, leaseExpired, payloadHash, PRIORITY_RANK, sortTickets,
 };
