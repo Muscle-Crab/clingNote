@@ -225,6 +225,11 @@ async function updateTicket(db, { workspaceId, uid, name, ticketId, patch, nowMs
   const allowed = ['title', 'description', 'goal', 'acceptanceCriteria', 'outOfScope', 'stopIf', 'priority', 'repo', 'project', 'projectLinks', 'blockedByIds', 'childIds', 'parentId', 'important', 'rank', 'preferredBotId', 'proofRequired', 'labels', 'category', 'notes'];
   const next = { updatedAt: new Date(nowMs), version: (snap.data().version || 1) + 1 };
   allowed.forEach((k) => { if (Object.prototype.hasOwnProperty.call(patch, k)) next[k] = patch[k]; });
+  if (['description', 'goal', 'acceptanceCriteria', 'outOfScope', 'stopIf', 'proofRequired'].some((k) => Object.prototype.hasOwnProperty.call(patch, k))) {
+    next.requirementsAuthorId = uid;
+    next.requirementsAuthorType = 'human';
+    next.requirementsTrust = member.role === 'owner' ? 'owner' : 'member';
+  }
   if (['project', 'projectLinks', 'repo', 'projectName', 'projectLink'].some((k) => Object.prototype.hasOwnProperty.call(patch, k))) {
     Object.assign(next, normalizeProjectFields({ ...snap.data(), ...patch }));
   }

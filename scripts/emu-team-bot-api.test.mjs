@@ -41,11 +41,16 @@ await step('Crabby claims, reads current ticket, hands off', async () => {
   if (claimed.ticketId !== ticket.ticketId) throw new Error('claimed wrong ticket');
   const current = await botApi.route(db, auth, { method: 'GET', path: '/me/current-ticket', headers: {} });
   if (!current.ticket || current.ticket.id !== ticket.ticketId) throw new Error('current ticket missing');
-  await botApi.route(db, auth, {
-    method: 'POST', path: `/tickets/${ticket.ticketId}`,
-    body: { leaseId: claimed.leaseId, attempt: claimed.attempt, fencingToken: claimed.fencingToken, patch: { goal: 'Claim me and hand off' } },
-    headers: {},
-  });
+  try {
+    await botApi.route(db, auth, {
+      method: 'POST', path: `/tickets/${ticket.ticketId}`,
+      body: { leaseId: claimed.leaseId, attempt: claimed.attempt, fencingToken: claimed.fencingToken, patch: { goal: 'Claim me and hand off' } },
+      headers: {},
+    });
+    throw new Error('bot rewrote the owner goal');
+  } catch (e) {
+    if (e.code !== 'REQUIREMENTS_READONLY') throw e;
+  }
   const released = await botApi.route(db, auth, {
     method: 'POST', path: '/handoff',
     body: { leaseId: claimed.leaseId, attempt: claimed.attempt, fencingToken: claimed.fencingToken, handoff: { done: 'Updated goal', next: 'Owner review', blockers: '' } },
