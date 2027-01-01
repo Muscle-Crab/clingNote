@@ -10,6 +10,7 @@ const { BOARD, assertMove } = require('./workflow');
 const { DEFAULTS, PILOT, pilotRepository } = require('./defaults');
 const github = require('./github');
 const messages = require('./messages');
+const personal = require('./personal');
 
 const err = (status, code, message) => Object.assign(new Error(message), { status, code });
 const clip = (s, n) => String(s || '').trim().slice(0, n);
@@ -285,12 +286,16 @@ async function approvePrMerge(db, ctx) { return github.approveMerge(db, ctx); }
 async function saveGithubToken(db, ctx) { return github.saveBotGithubToken(db, ctx); }
 async function postMessage(db, ctx) { return messages.humanPost(db, ctx); }
 async function listMessages(db, ctx) { return messages.humanList(db, ctx); }
+async function listPersonal(db, ctx) { return personal.listPersonal(db, ctx); }
+async function createPersonal(db, ctx) { return personal.createPersonal(db, ctx); }
+async function importPersonal(db, ctx) { return personal.importDraft(db, ctx); }
+async function acceptPersonalImport(db, ctx) { return personal.acceptImport(db, ctx); }
 
 const ACTIONS = {
   session, bootstrap, setPilotRepo, board, createTicket, updateTicket, moveTicket, setBlocked,
   assignTicket, approveTicket, requestChanges, registerBot, issueKey, revokeKeys,
   setBotPaused, stopBot, ticketDetail, linkPr, approvePrMerge, saveGithubToken,
-  postMessage, listMessages,
+  postMessage, listMessages, listPersonal, createPersonal, importPersonal, acceptPersonalImport,
 };
 
 async function dispatch(db, authUser, body, nowMs = Date.now()) {
