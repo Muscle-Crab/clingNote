@@ -125,12 +125,12 @@ async function syncPullRequest(db, { workspaceId, prId, snapshot, botId = null, 
       verified = await fetchGithubPr(current.repo, current.number, decryptToken(tokSnap.data()), fetchImpl);
     }
   }
-  const source = verified || {};
   const risk = classifyRisk(verified ? {
     files: snapshot && snapshot.files, additions: verified.additions, deletions: verified.deletions,
   } : (snapshot || {}));
   const next = {
-    state: source.state || (snapshot && snapshot.state) || current.state,
+    // Bot snapshots are untrusted. PR state changes only after GitHub itself was checked.
+    state: verified ? (verified.state || current.state) : current.state,
     reviewStatus: (snapshot && snapshot.reviewStatus) || current.reviewStatus,
     merged: verified ? !!verified.merged : !!current.merged,
     risky: risk.risky,
