@@ -12,6 +12,7 @@ const { ceilingForBot, expandScopes } = require('./scopes');
 const { deliverOutbox } = require('./notifySend');
 const jira = require('./jira');
 const review = require('./review');
+const attachments = require('./attachments');
 
 async function maybeDeliver(db) {
   try { await deliverOutbox(db); } catch (e) { /* delivery stays best-effort and gated */ }
@@ -276,6 +277,24 @@ async function route(db, auth, { method, path, query, body, headers, nowMs = Dat
   if (method === 'GET' && reviewsGet) {
     requireScope(auth.scopes, 'tickets:read');
     return review.listReviews(db, { workspaceId: auth.workspaceId, ticketId: reviewsGet[1], caller: { type: 'bot', id: auth.botId } });
+  }
+  const shot = /^\/tickets\/([^/]+)\/screenshots$/.exec(p);
+  if (method === 'POST' && shot) {
+    requireScope(auth.scopes, 'attachments:write');
+    return attachments.attachScreenshot(db, {
+      workspaceId: auth.workspaceId, ticketId: shot[1], caller: { type: 'bot', id: auth.botId }, body: body || {}, nowMs,
+    });
+  }
+  if (method === 'GET' && shot) {
+    requireScope(auth.scopes, 'tickets:read');
+    return attachments.listScreenshots(db, { workspaceId: auth.workspaceId, ticketId: shot[1], caller: { type: 'bot', id: auth.botId } });
+  }
+  const shotOne = /^\/tickets\/([^/]+)\/screenshots\/([^/]+)$/.exec(p);
+  if (method === 'GET' && shotOne) {
+    requireScope(auth.scopes, 'tickets:read');
+    return attachments.readScreenshot(db, {
+      workspaceId: auth.workspaceId, ticketId: shotOne[1], attachmentId: shotOne[2], caller: { type: 'bot', id: auth.botId },
+    });
   }
   const link = /^\/tickets\/([^/]+)\/pr$/.exec(p);
   if (method === 'POST' && link) {

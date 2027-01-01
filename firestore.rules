@@ -611,6 +611,9 @@ service cloud.firestore {
           allow list: if false;
           allow write: if false;
         }
+        match /attachments/{attachmentId} {
+          allow read, write: if false;
+        }
       }
       match /botStatus/{botId} {
         allow read: if teamHumanMember(workspaceId);

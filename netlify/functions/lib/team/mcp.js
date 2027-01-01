@@ -18,6 +18,9 @@ const TOOLS = [
   { name: 'approve_review', description: 'Approve the current submission round. Moves the ticket to Done. Does not merge.', inputSchema: { type: 'object', properties: { ticketId: { type: 'string' } }, required: ['ticketId'] } },
   { name: 'request_review_changes', description: 'Send the ticket back to the author.', inputSchema: { type: 'object', properties: { ticketId: { type: 'string' }, reason: { type: 'string' } }, required: ['ticketId'] } },
   { name: 'list_reviews', description: 'List review records for a ticket.', inputSchema: { type: 'object', properties: { ticketId: { type: 'string' } }, required: ['ticketId'] } },
+  { name: 'attach_screenshot', description: 'Attach a private PNG, JPEG, or WebP screenshot to a ticket.', inputSchema: { type: 'object', properties: { ticketId: { type: 'string' }, dataBase64: { type: 'string' }, contentType: { type: 'string' }, name: { type: 'string' } }, required: ['ticketId', 'dataBase64'] } },
+  { name: 'list_screenshots', description: 'List private screenshots on a ticket.', inputSchema: { type: 'object', properties: { ticketId: { type: 'string' } }, required: ['ticketId'] } },
+  { name: 'get_screenshot', description: 'Read one private ticket screenshot.', inputSchema: { type: 'object', properties: { ticketId: { type: 'string' }, attachmentId: { type: 'string' } }, required: ['ticketId', 'attachmentId'] } },
 ];
 
 const rpcResult = (id, result) => ({ jsonrpc: '2.0', id, result });
@@ -40,6 +43,9 @@ async function callTool(db, auth, name, args = {}, nowMs = Date.now()) {
   if (name === 'approve_review') return botApi.route(db, auth, { method: 'POST', path: `/tickets/${args.ticketId}/approve-review`, body: args, nowMs, headers: {} });
   if (name === 'request_review_changes') return botApi.route(db, auth, { method: 'POST', path: `/tickets/${args.ticketId}/request-changes`, body: args, nowMs, headers: {} });
   if (name === 'list_reviews') return botApi.route(db, auth, { method: 'GET', path: `/tickets/${args.ticketId}/reviews`, nowMs, headers: {} });
+  if (name === 'attach_screenshot') return botApi.route(db, auth, { method: 'POST', path: `/tickets/${args.ticketId}/screenshots`, body: args, nowMs, headers: {} });
+  if (name === 'list_screenshots') return botApi.route(db, auth, { method: 'GET', path: `/tickets/${args.ticketId}/screenshots`, nowMs, headers: {} });
+  if (name === 'get_screenshot') return botApi.route(db, auth, { method: 'GET', path: `/tickets/${args.ticketId}/screenshots/${args.attachmentId}`, nowMs, headers: {} });
   throw Object.assign(new Error('Unknown tool'), { status: 404, code: 'UNKNOWN_TOOL' });
 }
 
