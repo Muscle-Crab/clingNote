@@ -600,7 +600,14 @@ async function heartbeat(db, { workspaceId, botId, leaseId, attempt, fencingToke
     const minInterval = (settings.heartbeatMinIntervalSec || 300) * 1000;
     const last = toMs(status.lastHeartbeatAt) || 0;
     if (nowMs - last < minInterval) {
-      return { renewed: false, leaseExpiresAt: new Date(toMs(status.leaseExpiresAt)).toISOString(), throttled: true };
+      const pause = require('./pause');
+      const state = await pause.pauseState(db, workspaceId, botId);
+      return { renewed: false, leaseExpiresAt: new Date(toMs(status.leaseExpiresAt)).toISOString(), throttled: true, stop: !!state.paused, pauseReason: state.reason };
+    }
+    const pause = require('./pause');
+    const state = await pause.pauseState(db, workspaceId, botId);
+    if (state.paused) {
+      return { renewed: false, leaseExpiresAt: new Date(toMs(status.leaseExpiresAt)).toISOString(), throttled: false, stop: true, pauseReason: state.reason };
     }
     const maxUntil = toMs(status.leaseMaxUntil);
     const nextExp = Math.min(nowMs + leaseMsOf(settings), maxUntil || (nowMs + leaseMsOf(settings)));
@@ -611,7 +618,7 @@ async function heartbeat(db, { workspaceId, botId, leaseId, attempt, fencingToke
     }, { merge: true });
     tx.set(db.doc(P.lease(workspaceId, leaseId)), { expiresAt: new Date(nextExp), updatedAt: new Date(nowMs) }, { merge: true });
     tx.set(db.doc(P.leaseSecret(leaseId)), { expiresAt: new Date(nextExp) }, { merge: true });
-    return { renewed: true, leaseExpiresAt: new Date(nextExp).toISOString(), throttled: false };
+    return { renewed: true, leaseExpiresAt: new Date(nextExp).toISOString(), throttled: false, stop: false, pauseReason: null };
   });
 }
 

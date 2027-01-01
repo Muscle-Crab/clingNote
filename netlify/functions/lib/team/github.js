@@ -212,7 +212,14 @@ function canMerge(pr, policy = false, review = null) {
   return { ok: true };
 }
 
-async function requestMerge(db, { workspaceId, prId }) {
+async function requestMerge(db, { workspaceId, prId, botId = null }) {
+  if (botId) {
+    const pause = require('./pause');
+    await pause.assertNotPaused(db, workspaceId, botId);
+  } else {
+    const ws = await db.doc(P.workspace(workspaceId)).get();
+    if (ws.exists && ws.data().paused) throw err(409, 'PAUSED', 'Work is paused (workspace)');
+  }
   const snap = await db.doc(P.pr(workspaceId, prId)).get();
   if (!snap.exists) throw err(404, 'NOT_FOUND', 'PR link not found');
   const pr = { id: snap.id, ...snap.data() };

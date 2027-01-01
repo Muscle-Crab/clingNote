@@ -280,6 +280,11 @@ async function markWakeFailed(db, jobRef, row, error, nowMs, exhausted) {
 
 async function notifyInbox(db, { workspaceId, botId, event, nowMs = Date.now() }) {
   if (!botId || !event) return { skipped: true };
+  try {
+    const pause = require('./pause');
+    const state = await pause.pauseState(db, workspaceId, botId);
+    if (state.paused) return { skipped: true, reason: 'paused' };
+  } catch (e) { /* pause check stays best-effort before wake */ }
   const botSnap = await db.doc(P.member(workspaceId, botId)).get();
   if (!botSnap.exists || botSnap.data().type !== 'bot') return { skipped: true };
   const wakeUrl = botSnap.data().wakeUrl;
@@ -322,8 +327,16 @@ async function getWakeSecret(db, { workspaceId, uid, botId, nowMs = Date.now() }
   return { botId, secret };
 }
 
+async function pausedWake(db, workspaceId, botId) {
+  const pause = require('./pause');
+  const state = await pause.pauseState(db, workspaceId, botId);
+  return state.paused ? { skipped: true, reason: 'paused' } : null;
+}
+
 async function notifyMention(db, { workspaceId, botId, ticketId, nowMs = Date.now(), reason = 'mention' }) {
   if (!botId) return { skipped: true };
+  const held = await pausedWake(db, workspaceId, botId);
+  if (held) return held;
   const botSnap = await db.doc(P.member(workspaceId, botId)).get();
   if (!botSnap.exists || botSnap.data().type !== 'bot') return { skipped: true };
   const wakeUrl = botSnap.data().wakeUrl;
@@ -353,6 +366,8 @@ async function notifyMention(db, { workspaceId, botId, ticketId, nowMs = Date.no
 
 async function notifyAssignment(db, { workspaceId, botId, ticketId, nowMs = Date.now(), test = false }) {
   if (!botId) return { skipped: true };
+  const held = await pausedWake(db, workspaceId, botId);
+  if (held) return held;
   const botSnap = await db.doc(P.member(workspaceId, botId)).get();
   if (!botSnap.exists || botSnap.data().type !== 'bot') return { skipped: true };
   const wakeUrl = botSnap.data().wakeUrl;
@@ -421,6 +436,8 @@ async function retryPending(db, nowMs = Date.now()) {
   for (const doc of snap.docs) {
     const row = doc.data();
     const attempts = Number(row.attempts || 0);
+    const held = await pausedWake(db, row.workspaceId, row.botId);
+    if (held) continue;
     if (attempts >= MAX_WAKE_ATTEMPTS) {
       await markWakeFailed(db, doc.ref, { ...row, attempts }, row.lastError || 'wake retries exhausted', nowMs, true);
       failed += 1;

@@ -83,7 +83,9 @@ async function ownerHome(db, { workspaceId, uid }) {
 
   const activity = await listActivity(db, { workspaceId, uid, limit: 20 });
 
+  const ws = await db.doc(P.workspace(workspaceId)).get();
   return {
+    paused: !!(ws.exists && ws.data().paused),
     bots: botCards,
     reviews: reviews.slice(0, 12),
     screenshots: screenshots.slice(0, 8),
