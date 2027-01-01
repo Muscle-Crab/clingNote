@@ -13,6 +13,7 @@ const messages = require('./messages');
 const personal = require('./personal');
 const taskLock = require('./taskLock');
 const jira = require('./jira');
+const { resolveLook, assertLook } = require('./avatars');
 
 const err = (status, code, message) => Object.assign(new Error(message), { status, code });
 const clip = (s, n) => String(s || '').trim().slice(0, n);
@@ -46,7 +47,9 @@ async function bootstrap(db, { uid, email, name, emailVerified, repository = nul
   await model.createWorkspace(db, { workspaceId, name: 'Team', ownerUid: uid, ownerName: name || 'Owner', nowMs, repository: repo });
   await model.createProject(db, { workspaceId, projectId: 'cn', key: 'CN', name: 'ClingNote', repository: repo, nowMs });
   await model.addBotMember(db, { workspaceId, botId: PILOT.botId, ownerUid: uid, displayName: PILOT.botName, accountId: PILOT.accountId, role: 'worker', isLead: true, nowMs });
-  await db.doc(P.member(workspaceId, PILOT.botId)).set({ icon: '🦀', verifiedName: PILOT.botName }, { merge: true });
+  await db.doc(P.member(workspaceId, PILOT.botId)).set({
+    icon: '🦀', verifiedName: PILOT.botName, avatarShape: 'star', avatarColor: 'red',
+  }, { merge: true });
   await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || uid, action: 'workspace.bootstrap', nowMs });
   return { workspaceId, created: true, repository: repo, pilotBot: PILOT.botName };
 }
@@ -107,7 +110,11 @@ async function board(db, { workspaceId, uid }) {
   return {
     workspace: { id: ws.id, ...ws.data() },
     me: member,
-    members: members.docs.map((d) => ({ id: d.id, ...d.data() })),
+    members: members.docs.map((d) => {
+      const row = { id: d.id, ...d.data() };
+      const look = resolveLook(row);
+      return look ? { ...row, ...look } : row;
+    }),
     tickets: ticketRows,
     bots: botRows,
     pools: pools.docs.map((d) => ({ id: d.id, ...d.data() })),
@@ -126,6 +133,7 @@ async function createTicket(db, { workspaceId, uid, name, fields, nowMs = Date.n
   requireWrite(member);
   const title = clip(fields.title, 140);
   if (!title) throw err(400, 'BAD_REQUEST', 'Title required');
+  fields = { ...fields, description: clip(fields.description, 2000), goal: clip(fields.goal, 2000) };
   const ticketId = `t_${id()}`;
   const labels = Array.isArray(fields.labels) ? fields.labels.filter((l) => l && l !== 'personal') : [];
   const ticket = await jira.createLinkedTicket(db, {
@@ -173,7 +181,7 @@ async function updateTicket(db, { workspaceId, uid, name, ticketId, patch, nowMs
   requireWrite(member);
   const ref = db.doc(P.ticket(workspaceId, ticketId));
   const snap = await loadHumanTicket(db, workspaceId, ticketId, uid);
-  const allowed = ['title', 'goal', 'acceptanceCriteria', 'outOfScope', 'stopIf', 'priority', 'repo', 'blockedByIds', 'childIds', 'parentId', 'important', 'rank', 'preferredBotId', 'proofRequired', 'labels'];
+  const allowed = ['title', 'description', 'goal', 'acceptanceCriteria', 'outOfScope', 'stopIf', 'priority', 'repo', 'blockedByIds', 'childIds', 'parentId', 'important', 'rank', 'preferredBotId', 'proofRequired', 'labels'];
   const next = { updatedAt: new Date(nowMs), version: (snap.data().version || 1) + 1 };
   allowed.forEach((k) => { if (Object.prototype.hasOwnProperty.call(patch, k)) next[k] = patch[k]; });
   if (Object.prototype.hasOwnProperty.call(patch, 'labels')) {
@@ -186,6 +194,7 @@ async function updateTicket(db, { workspaceId, uid, name, ticketId, patch, nowMs
     await loadHumanTicket(db, workspaceId, patch.parentId, uid);
   }
   if (next.title) next.title = clip(next.title, 140);
+  if (Object.prototype.hasOwnProperty.call(next, 'description')) next.description = clip(next.description, 2000);
   if (patch.requirementsBump) next.requirementsVersion = (snap.data().requirementsVersion || 1) + 1;
   await jira.syncTicketLinks(db, { workspaceId, ticketId, uid, patch, fields: next, nowMs });
   await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: 'ticket.update', ticketId, nowMs });
@@ -270,11 +279,35 @@ async function registerBot(db, { workspaceId, uid, name, bot, nowMs = Date.now()
     workspaceId, botId, ownerUid: uid, displayName, accountId: bot.accountId || 'acct-grok-1',
     role: bot.role === 'reviewer' || bot.role === 'viewer' ? bot.role : 'worker', nowMs,
   });
+  const lookPatch = {};
+  if (bot.avatarShape || bot.avatarColor) {
+    assertLook(bot);
+    if (bot.avatarShape) lookPatch.avatarShape = bot.avatarShape;
+    if (bot.avatarColor) lookPatch.avatarColor = bot.avatarColor;
+  }
   await db.doc(P.member(workspaceId, botId)).set({
     icon: clip(bot.icon, 8) || '🤖', verifiedName: displayName, githubRepos: Array.isArray(bot.githubRepos) ? bot.githubRepos.slice(0, 10) : [],
+    ...lookPatch,
   }, { merge: true });
   await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: 'bot.register', detail: { botId, displayName }, nowMs });
-  return { botId };
+  const saved = await db.doc(P.member(workspaceId, botId)).get();
+  return { botId, ...resolveLook({ type: 'bot', ...saved.data() }) };
+}
+
+async function setBotLook(db, { workspaceId, uid, name, botId, avatarShape, avatarColor, nowMs = Date.now() }) {
+  const member = await loadHuman(db, workspaceId, uid);
+  if (member.role !== 'owner') throw err(403, 'FORBIDDEN', 'Only the owner can change a bot look');
+  const bot = await db.doc(P.member(workspaceId, botId)).get();
+  if (!bot.exists || bot.data().type !== 'bot') throw err(404, 'BOT_NOT_FOUND', 'Bot not found');
+  assertLook({ avatarShape, avatarColor });
+  const next = {};
+  if (avatarShape) next.avatarShape = avatarShape;
+  if (avatarColor) next.avatarColor = avatarColor;
+  if (!Object.keys(next).length) throw err(400, 'BAD_REQUEST', 'avatarShape or avatarColor required');
+  await db.doc(P.member(workspaceId, botId)).set({ ...next, updatedAt: new Date(nowMs) }, { merge: true });
+  await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: 'bot.look', detail: { botId, ...next }, nowMs });
+  const saved = await db.doc(P.member(workspaceId, botId)).get();
+  return { botId, ...resolveLook({ type: 'bot', ...saved.data() }) };
 }
 
 async function issueKey(db, { workspaceId, uid, botId, nowMs = Date.now() }) {
@@ -406,7 +439,7 @@ async function ownerDashboard(db, ctx) { return jira.ownerDashboard(db, ctx); }
 
 const ACTIONS = {
   session, bootstrap, setPilotRepo, board, createTicket, updateTicket, moveTicket, setBlocked,
-  assignTicket, approveTicket, requestChanges, registerBot, issueKey, revokeKeys,
+  assignTicket, approveTicket, requestChanges, registerBot, setBotLook, issueKey, revokeKeys,
   setBotPaused, stopBot, ticketDetail, linkPr, approvePrMerge, saveGithubToken,
   postMessage, listMessages, listPersonal, createPersonal, importPersonal, acceptPersonalImport,
   taskLockStatus, setTaskLock, completePersonal, emergencyUnlock, noteLockAppsChanged,
