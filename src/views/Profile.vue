@@ -287,7 +287,15 @@ const onPickLockedApps = async () => {
     if (lockedAppsRow({ native: lockAvailable(), status: lockSt.value }).disabled) return; // a lock started since the last read
     const a0 = await clingLock.requestAuthorization(); if (a0.status !== 'approved') return;
     const r = await clingLock.pickApps();
-    if (r && r.saved) { try { localStorage.setItem(LOCK_PREF, '1'); } catch (e) { /* ignore */ } window.dispatchEvent(new Event('cling:applock-changed')); }
+    if (r && r.saved) {
+      try { localStorage.setItem(LOCK_PREF, '1'); } catch (e) { /* ignore */ }
+      window.dispatchEvent(new Event('cling:applock-changed'));
+      try {
+        const s = await teamApi('session');
+        const ws = (s.workspaces || [])[0];
+        if (ws) await teamApi('noteLockAppsChanged', { workspaceId: ws.id || ws.workspaceId });
+      } catch (e) { /* Team lock may be unused */ }
+    }
     const s2 = await clingLock.status().catch(() => null); if (s2) lockSt.value = s2;
   } finally { lockedAppsBusy.value = false; }
 };

@@ -30,5 +30,8 @@ assert.ok(tap.includes('syncMustDoLock()'));
 assert.ok(!tap.includes('liftMustDoLock()'));
 assert.ok(lock.includes('syncMustDoLock()'));
 assert.ok(lock.includes('openMustDos'));
+const { pendingEmergencyFresh, EMERGENCY_START_TTL_MS } = require('../netlify/functions/lib/team/taskLock');
+assert.strictEqual(pendingEmergencyFresh(1000, 1000 + 30000), true);
+assert.strictEqual(pendingEmergencyFresh(1000, 1000 + EMERGENCY_START_TTL_MS + 1), false);
 assert.ok(fs.readFileSync('ios/App/App/App.entitlements', 'utf8').includes('com.apple.developer.family-controls'));
 console.log('team task lock tests passed');
