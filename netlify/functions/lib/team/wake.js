@@ -102,6 +102,7 @@ function isBlockedAddress(address) {
   if ((hextets[0] & 0xffc0) === 0xfe80) return true; // fe80::/10
   if ((hextets[0] & 0xffc0) === 0xfec0) return true; // fec0::/10
   if (hextets[0] === 0x100 && hextets[1] === 0 && hextets[2] === 0 && hextets[3] === 0) return true; // 100::/64
+  if (hextets[0] === 0x64 && hextets[1] === 0xff9b && hextets[2] === 1) return true; // 64:ff9b:1::/48
   if ((hextets[0] & 0xff00) === 0xff00) return true; // multicast
   return false;
 }
@@ -162,9 +163,10 @@ async function resolvePinnedWake(url) {
 
 function pinnedLookup(address, family) {
   return (_host, opts, callback) => {
-    // Node and undici call custom lookup with { all: true } and expect address records.
-    if (opts && opts.all) callback(null, [{ address, family }]);
-    else callback(null, address, family);
+    // Node 24 calls lookup(host, { hints, all: true }, cb) and expects address records.
+    if (typeof opts === 'function') return opts(null, address, family);
+    if (opts && opts.all) return callback(null, [{ address, family }]);
+    return callback(null, address, family);
   };
 }
 
