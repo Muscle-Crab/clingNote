@@ -40,6 +40,9 @@ await step('claim writes a pending start alert and handoff writes a finish alert
   });
   const finish = (await db.doc(`botOutbox/${workspaceId}_${created.ticketId}_complete_${claimed.attempt}`).get()).data();
   if (!finish || finish.status !== 'pending' || finish.type !== 'ticket.completed') throw new Error('finish alert missing');
+  if (!/submitted .* for review/i.test(finish.title + ' ' + finish.body)) throw new Error('finish alert should say submitted for review');
+  const reviewPing = (await db.collection('botOutbox').where('type', '==', 'review.requested').limit(1).get()).docs[0];
+  if (!reviewPing) throw new Error('review requested notification missing');
 });
 
 await step('unclaimed important tickets write an urgent ping', async () => {

@@ -21,7 +21,9 @@ assert.ok(view.includes('AssigneeChip') && view.includes('BotAvatar') && view.in
 assert.ok(fs.readFileSync(new URL('../src/components/team/AssigneeChip.vue', import.meta.url), 'utf8').includes('Unassigned'));
 assert.ok(view.includes('data-test="team-new-description"') && view.includes('Description'));
 assert.ok(view.includes('data-test="bot-avatar-shape"') && view.includes('data-test="bot-avatar-color"'));
-assert.ok(view.includes('data-test="ticket-activity"'));
+assert.ok(view.includes('data-test="ticket-activity"') && view.includes('listActivity'));
+assert.ok(view.includes('setInterval') && view.includes('visibilitychange'));
+assert.ok(view.includes('value="personal"') && view.includes('value="work"') && view.includes('Personal') && view.includes('Work'));
 assert.ok(fs.readFileSync(new URL('../src/components/team/BotAvatar.vue', import.meta.url), 'utf8').includes('snowflake'));
 assert.ok(fs.readFileSync(new URL('../src/utils/botAvatar.js', import.meta.url), 'utf8').includes("bot_nori: { avatarShape: 'circle', avatarColor: 'blue' }"));
 assert.ok(view.includes('data-test="team-board"'));

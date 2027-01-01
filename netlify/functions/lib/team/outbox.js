@@ -7,7 +7,7 @@ const URGENT_TYPES = new Set([
   'needs.owner', 'merge.risky', 'urgent.unclaimed', 'urgent.interrupted',
   'security', 'member.removed', 'pool.paused',
 ]);
-const ALERT_TYPES = new Set(['ticket.started', 'ticket.completed']);
+const ALERT_TYPES = new Set(['ticket.started', 'ticket.completed', 'review.requested', 'review.result']);
 
 const digestDateFor = (nowMs, timeZone = 'America/New_York') => {
   try {

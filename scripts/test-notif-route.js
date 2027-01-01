@@ -30,6 +30,7 @@ eq('custom scheme', r({ launchURL: 'clingnot://localhost/pals' }), '/pals?tab=ma
 eq('foreign host', r({ launchURL: 'https://evil.example/pals' }), '/home');
 eq('protocol-relative', r({ url: '//evil.example/x' }), '/home');
 eq('unknown path', r({ url: '/__admin' }), '/home');
+eq('team notification', r({ launchURL: 'https://clingnote.netlify.app/team' }), '/team');
 eq('garbage', r({ launchURL: 12 }), '/home');
 eq('empty', r(), '/home');
 // Tap queue: cold start (tap before router/auth ready) then warm start.

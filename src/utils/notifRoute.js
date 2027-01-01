@@ -9,7 +9,7 @@ export const HOME_ROUTE = '/home';
 
 const OUR_HOSTS = /^(clingnot|clingnote)\.netlify\.app$|^(www\.)?clingnote\.com$|^localhost$/i;
 // In-app paths a notification may open (anything else falls back to Home).
-const ALLOWED = /^\/(home|pals|manage|upcoming|discipline|profile|onboarding|paywall)(\/|\?|$)/;
+const ALLOWED = /^\/(home|pals|manage|upcoming|discipline|profile|onboarding|paywall|team)(\/|\?|$)/;
 
 const TYPE_ROUTES = {
   manager: MANAGER_ROUTE, nudge: MANAGER_ROUTE, ping: MANAGER_ROUTE, dm: MANAGER_ROUTE, manager_message: MANAGER_ROUTE, manager_connected: MANAGER_ROUTE,

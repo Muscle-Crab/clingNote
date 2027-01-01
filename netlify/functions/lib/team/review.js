@@ -124,13 +124,22 @@ async function submitForReview(db, { workspaceId, botId, leaseId, attempt, fenci
       activeReviewTicketId: ticketId, state: 'working', updatedAt: new Date(nowMs),
     }, { merge: true });
     const settings = claims.settingsOf(ws);
+    writeOutbox(tx, db, outboxRecord({
+      eventId: `${workspaceId}_${ticketId}_review_${reviewRound}`,
+      workspaceId, type: 'review.requested', recipientUid: ws.ownerUid || null,
+      ticketId, botId: reviewerId,
+      title: 'Review requested',
+      body: `${ticket.key || ticketId} is waiting for review`,
+      payload: { reviewerBotId: reviewerId, authorBotId: botId, reviewRound }, nowMs,
+      notificationSettings: ws.notificationSettings || settings.notifications,
+    }));
     if (settings.notifications ? settings.notifications.completeAlerts !== false : true) {
       writeOutbox(tx, db, outboxRecord({
         eventId: completeEventId(workspaceId, ticketId, attempt),
         workspaceId, type: 'ticket.completed', recipientUid: ws.ownerUid || null,
         ticketId, botId,
-        title: 'Bot finished a ticket',
-        body: `${botId} finished ${ticket.key || ticketId}`,
+        title: 'Bot submitted a ticket for review',
+        body: `${botId} submitted ${ticket.key || ticketId} for review`,
         payload: { attempt, reviewerBotId: reviewerId, reviewRound }, nowMs,
         notificationSettings: ws.notificationSettings || settings.notifications,
       }));
@@ -205,6 +214,15 @@ async function approveReview(db, { workspaceId, botId, ticketId, nowMs = Date.no
     tx.set(db.collection(P.reviews(workspaceId, ticketId)).doc(), {
       type: 'approve', botId, reviewRound: ticket.reviewRound || 1, prHeadSha: approval.prHeadSha, createdAt: new Date(nowMs),
     });
+    writeOutbox(tx, db, outboxRecord({
+      eventId: `${workspaceId}_${ticketId}_review_ok_${ticket.reviewRound || 1}`,
+      workspaceId, type: 'review.result', recipientUid: (wsSnap.exists && wsSnap.data().ownerUid) || null,
+      ticketId, botId,
+      title: 'Review approved',
+      body: `${botId} approved ${ticket.key || ticketId}`,
+      payload: { result: 'approved', reviewRound: ticket.reviewRound || 1 }, nowMs,
+      notificationSettings: (wsSnap.exists && (wsSnap.data().notificationSettings || (wsSnap.data().settings && wsSnap.data().settings.notifications))) || {},
+    }));
     return { ok: true, status: 'done', merged: false, reviewApproval: approval };
   });
 }
@@ -233,6 +251,15 @@ async function requestReviewChanges(db, { workspaceId, botId, ticketId, note, no
     tx.set(db.collection(P.reviews(workspaceId, ticketId)).doc(), {
       type: 'changes', botId, note: String(note || '').slice(0, 2000), reviewRound: ticket.reviewRound || 1, createdAt: new Date(nowMs),
     });
+    writeOutbox(tx, db, outboxRecord({
+      eventId: `${workspaceId}_${ticketId}_review_changes_${ticket.reviewRound || 1}`,
+      workspaceId, type: 'review.result', recipientUid: (wsSnap.exists && wsSnap.data().ownerUid) || null,
+      ticketId, botId,
+      title: 'Review requested changes',
+      body: `${botId} requested changes on ${ticket.key || ticketId}`,
+      payload: { result: 'changes', reviewRound: ticket.reviewRound || 1 }, nowMs,
+      notificationSettings: (wsSnap.exists && (wsSnap.data().notificationSettings || (wsSnap.data().settings && wsSnap.data().settings.notifications))) || {},
+    }));
     return { ok: true, status: 'ready', authorBotId };
   });
 }

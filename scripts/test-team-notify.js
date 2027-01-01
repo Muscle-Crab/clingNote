@@ -1,6 +1,6 @@
 // Run: node scripts/test-team-notify.js
 const assert = require('assert');
-const { canSend } = require('../netlify/functions/lib/team/notifySend');
+const { canSend, teamAppUrl } = require('../netlify/functions/lib/team/notifySend');
 const { channelFor, outboxRecord, localHourFor, digestDateFor } = require('../netlify/functions/lib/team/outbox');
 
 assert.strictEqual(canSend({}), false);
@@ -9,6 +9,10 @@ assert.strictEqual(canSend({ TEAM_NOTIFY_SEND: '1', CI: 'true' }), false);
 assert.strictEqual(canSend({ TEAM_NOTIFY_SEND: '1', CI: '1' }), false);
 assert.strictEqual(channelFor('ticket.started'), 'alert');
 assert.strictEqual(channelFor('ticket.completed'), 'alert');
+assert.strictEqual(channelFor('review.requested'), 'alert');
+assert.strictEqual(channelFor('review.result'), 'alert');
+assert.strictEqual(teamAppUrl({}), 'https://clingnote.netlify.app');
+assert.strictEqual(teamAppUrl({ TEAM_APP_URL: 'https://example.test/' }), 'https://example.test');
 assert.strictEqual(channelFor('urgent.unclaimed'), 'urgent');
 assert.strictEqual(channelFor('lease.expired'), 'digest');
 const start = outboxRecord({

@@ -195,7 +195,7 @@ async function updateTicket(db, auth, { ticketId, leaseId, attempt, fencingToken
   return { ok: true };
 }
 
-const BOT_CREATE_FIELDS = ['title', 'goal', 'acceptanceCriteria', 'outOfScope', 'stopIf', 'priority', 'repo', 'proofRequired', 'important', 'blockedByIds', 'parentId'];
+const BOT_CREATE_FIELDS = ['title', 'goal', 'description', 'acceptanceCriteria', 'outOfScope', 'stopIf', 'priority', 'repo', 'proofRequired', 'important', 'blockedByIds', 'parentId', 'category', 'notes', 'kind'];
 
 function allowBotCreateFields(fields = {}) {
   const out = {};
@@ -205,6 +205,8 @@ function allowBotCreateFields(fields = {}) {
   const labels = Array.isArray(fields.labels) ? fields.labels.filter((l) => l && l !== 'personal') : [];
   out.labels = labels;
   out.status = fields.status === 'ready' ? 'ready' : 'backlog';
+  out.category = fields.category === 'personal' ? 'personal' : 'work';
+  if (fields.kind === 'noncode' || fields.kind === 'code') out.kind = fields.kind;
   return out;
 }
 

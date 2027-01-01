@@ -177,7 +177,7 @@ async function updateTicket(db, { workspaceId, uid, name, ticketId, patch, nowMs
   requireWrite(member);
   const ref = db.doc(P.ticket(workspaceId, ticketId));
   const snap = await loadHumanTicket(db, workspaceId, ticketId, uid);
-  const allowed = ['title', 'goal', 'acceptanceCriteria', 'outOfScope', 'stopIf', 'priority', 'repo', 'blockedByIds', 'childIds', 'parentId', 'important', 'rank', 'preferredBotId', 'proofRequired', 'labels'];
+  const allowed = ['title', 'goal', 'description', 'acceptanceCriteria', 'outOfScope', 'stopIf', 'priority', 'repo', 'blockedByIds', 'childIds', 'parentId', 'important', 'rank', 'preferredBotId', 'proofRequired', 'labels', 'category', 'notes'];
   const next = { updatedAt: new Date(nowMs), version: (snap.data().version || 1) + 1 };
   allowed.forEach((k) => { if (Object.prototype.hasOwnProperty.call(patch, k)) next[k] = patch[k]; });
   if (Object.prototype.hasOwnProperty.call(patch, 'labels')) {
@@ -190,6 +190,10 @@ async function updateTicket(db, { workspaceId, uid, name, ticketId, patch, nowMs
     await loadHumanTicket(db, workspaceId, patch.parentId, uid);
   }
   if (next.title) next.title = clip(next.title, 140);
+  if (Object.prototype.hasOwnProperty.call(patch, 'description')) next.description = clip(patch.description, 4000);
+  if (Object.prototype.hasOwnProperty.call(patch, 'category')) next.category = patch.category === 'personal' ? 'personal' : 'work';
+  if (Object.prototype.hasOwnProperty.call(patch, 'notes')) next.notes = clip(patch.notes, 2000);
+  if (Object.prototype.hasOwnProperty.call(patch, 'repo')) next.repo = clip(patch.repo, 120);
   if (patch.requirementsBump) next.requirementsVersion = (snap.data().requirementsVersion || 1) + 1;
   await jira.syncTicketLinks(db, { workspaceId, ticketId, uid, patch, fields: next, nowMs });
   await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: 'ticket.update', ticketId, nowMs });

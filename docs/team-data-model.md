@@ -95,6 +95,10 @@ Screenshots: bots with `attachments:write` POST PNG/JPEG/WebP bytes to `/tickets
 
 Each bot record stores `avatarShape` and `avatarColor`. Defaults: Nori circle/blue, Ad cloud/orange, Ian rounded square/green, Crabby star/red. Ticket cards, ticket detail, and the ticket activity feed show the assignee chip from `assigneeBotId` or `assigneeHumanUid`. Unassigned tickets show a neutral Unassigned chip. Ticket create includes a Description field.
 
+Owner activity: `listActivity` is owner-only. It returns audit events in time order and drops personal tickets and DMs. The ticket detail sheet shows that history. `/team` refreshes while the page is visible. Submit-for-review notifications say the bot submitted the ticket for review, and review requested/result events notify the owner. Push links use `TEAM_APP_URL` (default `https://clingnote.netlify.app`) plus `/team`. Delivery stays off unless `TEAM_NOTIFY_SEND=1`.
+
+Tickets are not GitHub-only. A ticket never requires a repo or PR. Every ticket has `category` `personal` or `work` (bot tickets default to `work`). An optional free-text `notes` field is allowed. Review approval is bound to the submission round; a linked PR additionally binds approval to that PR's head SHA.
+
 ## Tests
 
 ```

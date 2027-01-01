@@ -10,7 +10,7 @@
         <div v-for="bot in botRows" :key="bot.id" class="tm-bot">
           <BotAvatar :shape="bot.avatarShape" :color="bot.avatarColor" :size="28" />
           <span class="tm-bot-name">{{ bot.name }}</span>
-          <span class="tm-bot-state">{{ bot.stateLabel }}</span>
+          <span class="tm-bot-state">{{ bot.stateLabel }}<template v-if="bot.workLabel"> · {{ bot.workLabel }}</template></span>
           <span class="tm-bot-acts">
             <button type="button" class="tm-mini" :data-test="'bot-play-' + bot.id" :disabled="busy || demo" @click="play(bot.id)">Play</button>
             <button type="button" class="tm-mini" :data-test="'bot-pause-' + bot.id" :disabled="busy || demo" @click="pause(bot.id)">Pause</button>
@@ -66,6 +66,8 @@
             <option value="blocked">Blocked</option>
             <option value="mine">Assigned</option>
             <option value="urgent">Urgent</option>
+            <option value="personal">Personal</option>
+            <option value="work">Work</option>
           </select>
         </label>
         <label class="tm-filter tm-filter--repo">Repo
@@ -84,6 +86,7 @@
               <em v-if="t.blocked">Blocked</em>
               <em>{{ t.priority }}</em>
               <AssigneeChip :members="board.members" :assignee-id="assigneeOf(t)" />
+              <em>{{ t.category === 'personal' ? 'Personal' : 'Work' }}</em>
             </span>
           </button>
         </section>
@@ -103,7 +106,11 @@
           <select v-model="form.priority"><option>urgent</option><option>high</option><option selected>normal</option><option>low</option></select>
         </label>
         <label class="tm-check"><input v-model="form.important" type="checkbox" /> Important</label>
-        <label>Repo <input v-model="form.repo" /></label>
+        <label>Category
+          <select v-model="form.category" data-test="team-new-category"><option value="work">Work</option><option value="personal">Personal</option></select>
+        </label>
+        <label>Notes <input v-model="form.notes" maxlength="2000" data-test="team-new-notes" placeholder="Optional notes" /></label>
+        <label>Repo <input v-model="form.repo" placeholder="Optional" /></label>
         <div class="tm-row">
           <button type="button" class="tm-mini" @click="creating = false">Cancel</button>
           <button type="submit" class="tm-btn" data-test="team-new-save" :disabled="busy || demo">Save</button>
@@ -190,7 +197,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, onBeforeUnmount, reactive, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { teamApi } from '@/composables/useTeam';
 import { TEAM_DEMO } from '@/utils/teamDemo';
@@ -210,7 +217,7 @@ const filter = ref('all');
 const creating = ref(false);
 const selected = ref(null);
 const selectedPr = ref(null);
-const form = reactive({ title: '', description: '', goal: '', acceptance: '', outOfScope: '', stopIf: '', priority: 'normal', important: false, repo: 'Muscle-Crab/clingNote' });
+const form = reactive({ title: '', description: '', goal: '', acceptance: '', outOfScope: '', stopIf: '', priority: 'normal', important: false, repo: '', category: 'work', notes: '' });
 const pilotRepo = ref('Muscle-Crab/clingNote');
 const chatOpen = ref(false);
 const chat = ref([]);
@@ -233,6 +240,7 @@ const botShape = ref('circle');
 const botColor = ref('gray');
 const avatarShapes = AVATAR_SHAPES;
 const avatarColors = AVATAR_COLORS;
+let refreshTimer = null;
 const columns = [
   { id: 'backlog', label: 'Backlog' },
   { id: 'ready', label: 'Ready' },
@@ -245,7 +253,10 @@ const botRows = computed(() => (board.value.members || []).filter((m) => m.type 
   const st = (board.value.bots || []).find((b) => b.id === m.id) || {};
   const stateLabel = st.paused ? 'Paused' : (st.state || 'idle');
   const look = avatarFor({ ...m, id: m.id }, board.value.members || []);
-  return { id: m.id, name: m.verifiedName || m.displayName, icon: m.icon || '🤖', stateLabel, avatarShape: look.avatarShape, avatarColor: look.avatarColor, preset: m.scopesCeiling && m.scopesCeiling.includes('reviews:write') && m.scopesCeiling.includes('tickets:claim') ? 'work+review' : (m.role === 'reviewer' ? 'review' : (m.role === 'viewer' ? 'viewer' : 'work')) };
+  const ticket = (board.value.tickets || []).find((t) => t.id === st.activeTicketId);
+  const reviewTicket = (board.value.tickets || []).find((t) => t.id === st.activeReviewTicketId || (t.reviewerBotId === m.id && t.status === 'in_review'));
+  const workLabel = ticket ? `${ticket.key} ${ticket.status}` : (reviewTicket ? `reviewing ${reviewTicket.key}` : '');
+  return { id: m.id, name: m.verifiedName || m.displayName, icon: m.icon || '🤖', stateLabel, workLabel, avatarShape: look.avatarShape, avatarColor: look.avatarColor, preset: m.scopesCeiling && m.scopesCeiling.includes('reviews:write') && m.scopesCeiling.includes('tickets:claim') ? 'work+review' : (m.role === 'reviewer' ? 'review' : (m.role === 'viewer' ? 'viewer' : 'work')) };
 }));
 const prHref = (pr) => {
   const repo = pr && pr.repo;
@@ -269,6 +280,8 @@ const ticketsIn = (status) => (board.value.tickets || []).filter((t) => {
   if (filter.value === 'blocked') return !!t.blocked;
   if (filter.value === 'mine') return !!t.assigneeBotId;
   if (filter.value === 'urgent') return t.priority === 'urgent';
+  if (filter.value === 'personal') return t.category === 'personal';
+  if (filter.value === 'work') return (t.category || 'work') === 'work';
   return true;
 }).sort((a, b) => (a.rank || 0) - (b.rank || 0));
 
@@ -417,11 +430,11 @@ const approveMerge = () => run(async () => { await teamApi('approvePrMerge', { w
 const create = () => run(async () => {
   await teamApi('createTicket', { workspaceId: workspaceId.value, fields: {
     title: form.title, description: form.description, goal: form.goal, outOfScope: form.outOfScope, stopIf: form.stopIf, priority: form.priority,
-    important: form.important, repo: form.repo, status: 'backlog',
+    important: form.important, repo: form.repo, category: form.category, notes: form.notes, status: 'backlog',
     acceptanceCriteria: form.acceptance.split('\n').map((s) => s.trim()).filter(Boolean),
   } });
   creating.value = false;
-  form.title = ''; form.description = ''; form.goal = ''; form.acceptance = '';
+  form.title = ''; form.description = ''; form.goal = ''; form.acceptance = ''; form.notes = ''; form.repo = ''; form.category = 'work';
 });
 const move = (status) => run(async () => { await teamApi('moveTicket', { workspaceId: workspaceId.value, ticketId: selected.value.id, status }); selected.value = null; });
 const toggleBlock = () => run(async () => { await teamApi('setBlocked', { workspaceId: workspaceId.value, ticketId: selected.value.id, blocked: !selected.value.blocked, reason: 'Blocked from dashboard' }); selected.value = null; });
@@ -432,7 +445,20 @@ const rankBy = (delta) => run(async () => {
 const approve = () => run(async () => { await teamApi('approveTicket', { workspaceId: workspaceId.value, ticketId: selected.value.id }); selected.value = null; });
 const changes = () => run(async () => { await teamApi('requestChanges', { workspaceId: workspaceId.value, ticketId: selected.value.id }); selected.value = null; });
 
-onMounted(load);
+const refreshIfVisible = () => {
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+  if (!workspaceId.value || demo.value || busy.value) return;
+  load();
+};
+onMounted(() => {
+  load();
+  refreshTimer = setInterval(refreshIfVisible, 15000);
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', refreshIfVisible);
+});
+onBeforeUnmount(() => {
+  if (refreshTimer) clearInterval(refreshTimer);
+  if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', refreshIfVisible);
+});
 </script>
 
 <style scoped>
