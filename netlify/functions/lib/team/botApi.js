@@ -9,6 +9,11 @@ const { DEFAULTS } = require('./defaults');
 const github = require('./github');
 const messages = require('./messages');
 const { canAccessTicket, loadAccessibleTicket } = require('./access');
+const { deliverOutbox } = require('./notifySend');
+
+async function maybeDeliver(db) {
+  try { await deliverOutbox(db); } catch (e) { /* delivery stays best-effort and gated */ }
+}
 
 const err = (status, code, message, extra) => Object.assign(new Error(message), { status, code, extra });
 
@@ -105,6 +110,7 @@ async function claimNext(db, auth, { idempotencyKey, nowMs }) {
   if (auth.bot.role === 'viewer') throw err(403, 'NOT_ELIGIBLE', 'Viewer bots cannot claim tickets');
   const result = await claims.claimNext(db, { workspaceId: auth.workspaceId, botId: auth.botId, idempotencyKey, nowMs });
   await writeAudit(db, { workspaceId: auth.workspaceId, actorType: 'bot', actorId: auth.botId, actorName: auth.bot.displayName, action: 'ticket.claim_next', ticketId: result.ticketId, nowMs });
+  await maybeDeliver(db);
   return result;
 }
 
@@ -113,6 +119,7 @@ async function claimTicket(db, auth, { ticketId, idempotencyKey, nowMs }) {
   await loadBotTicket(db, auth.workspaceId, ticketId, auth.botId);
   const result = await claims.claimTicket(db, { workspaceId: auth.workspaceId, botId: auth.botId, ticketId, idempotencyKey, nowMs });
   await writeAudit(db, { workspaceId: auth.workspaceId, actorType: 'bot', actorId: auth.botId, actorName: auth.bot.displayName, action: 'ticket.claim', ticketId, nowMs });
+  await maybeDeliver(db);
   return result;
 }
 
@@ -128,6 +135,7 @@ async function handoff(db, auth, { leaseId, attempt, fencingToken, idempotencyKe
     handoff: note, nowMs,
   });
   await writeAudit(db, { workspaceId: auth.workspaceId, actorType: 'bot', actorId: auth.botId, actorName: auth.bot.displayName, action: 'ticket.handoff', ticketId: result.ticketId, nowMs });
+  await maybeDeliver(db);
   return result;
 }
 
