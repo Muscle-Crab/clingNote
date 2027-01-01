@@ -54,6 +54,31 @@ await step('Crabby claims, reads current ticket, hands off', async () => {
   if (!released.released) throw new Error('handoff did not release');
 });
 
+await step('bot cannot flag a ticket it does not hold', async () => {
+  const other = await dispatch(db, owner, {
+    action: 'createTicket', workspaceId: ws,
+    fields: { title: 'Not yours', status: 'ready' },
+  });
+  try {
+    await botApi.route(db, auth, { method: 'POST', path: `/tickets/${other.ticketId}/stuck`, body: { reason: 'nope' }, headers: {} });
+    throw new Error('expected NOT_ASSIGNED');
+  } catch (e) {
+    if (e.code !== 'NOT_ASSIGNED') throw e;
+  }
+});
+
+await step('bot ticket create ignores assignee, personal label, and key', async () => {
+  const createdTicket = await botApi.route(db, auth, {
+    method: 'POST', path: '/tickets',
+    body: { fields: { title: 'Bot made', status: 'ready', assigneeBotId: 'bot_other', labels: ['personal', 'bug'], key: 'HACK-1', currentPrId: 'x' } },
+    headers: {},
+  });
+  if (createdTicket.ticket.assigneeBotId) throw new Error('assignee leaked');
+  if ((createdTicket.ticket.labels || []).includes('personal')) throw new Error('personal label leaked');
+  if (createdTicket.ticket.key === 'HACK-1') throw new Error('client key accepted');
+  if (createdTicket.ticket.currentPrId) throw new Error('server field accepted');
+});
+
 await step('viewer scope cannot claim', async () => {
   await db.doc(`botWorkspaces/${ws}/members/bot_crabby`).set({ role: 'viewer', scopesCeiling: ['workspace:read', 'tickets:read'] }, { merge: true });
   const viewerAuth = await botApi.authenticate(db, issued.token);
