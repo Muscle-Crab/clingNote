@@ -315,6 +315,8 @@ async function pickStartBot(db, workspaceId, ticket, nowMs) {
     if (st.paused || st.activeTicketId || st.activeReviewTicketId) return false;
     const pool = poolById[bot.accountId];
     if (pool && pool.paused) return false;
+    const usage = require('./usage');
+    if (usage.poolUnavailable(pool, nowMs)) return false;
     return true;
   });
   const preferredId = ticket.preferredBotId || null;

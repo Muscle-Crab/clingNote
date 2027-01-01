@@ -54,6 +54,14 @@ await step('out_of_usage checkpoints, releases, and blocks the next claim until 
   await claims.forceRelease(db, { workspaceId, botId: 'bot_crabby', reason: 'usage test reset' });
 });
 
+await step('start bot skips an account that is out of usage', async () => {
+  const human = require('../netlify/functions/lib/team/human.js');
+  await db.doc(`botWorkspaces/${workspaceId}/members/bot_ad`).set({ accountId: 'acct-ad' }, { merge: true });
+  await db.doc(`botWorkspaces/${workspaceId}/pools/acct-ad`).set({ unavailable: true, unavailableUntil: new Date(Date.now() + 60000) }, { merge: true });
+  const picked = await human.pickStartBot(db, workspaceId, { preferredBotId: 'bot_ad' }, Date.now());
+  if (picked && picked.id === 'bot_ad') throw new Error('unavailable account was picked to start');
+});
+
 await step('review round cap releases the author lease and blocks the ticket', async () => {
   const ticket = await dispatch(db, owner, { action: 'createTicket', workspaceId, fields: { title: 'Round cap', status: 'ready' } });
   const claimedRound = await botApi.route(db, crabby, {
