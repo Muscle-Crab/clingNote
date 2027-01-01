@@ -300,6 +300,8 @@ async function setBlocked(db, { workspaceId, uid, name, ticketId, blocked, reaso
 }
 
 async function pickStartBot(db, workspaceId, ticket, nowMs) {
+  const wsSnap = await db.doc(P.workspace(workspaceId)).get();
+  if (wsSnap.exists && wsSnap.data().paused) return null;
   const [members, statuses, pools] = await Promise.all([
     db.collection(P.members(workspaceId)).get(),
     db.collection(P.botStatusCol(workspaceId)).get(),
@@ -669,4 +671,4 @@ async function dispatch(db, authUser, body, nowMs = Date.now()) {
   return ACTIONS[action](db, ctx);
 }
 
-module.exports = { dispatch, session, bootstrap, canBootstrap, ACTIONS };
+module.exports = { dispatch, session, bootstrap, canBootstrap, ACTIONS, pickStartBot };

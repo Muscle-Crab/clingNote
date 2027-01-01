@@ -47,6 +47,25 @@ await step('pause-all blocks mutations and heartbeat returns stop', async () => 
   if (!beat.stop) throw new Error('heartbeat missed the stop signal');
   const pausedHome = await dispatch(db, owner, { action: 'ownerHome', workspaceId });
   if (!pausedHome.paused) throw new Error('owner home missed pause state');
+  const before = (await db.doc(`botWorkspaces/${workspaceId}/botStatus/bot_crabby`).get()).data();
+  const beforeExp = before.leaseExpiresAt.toMillis ? before.leaseExpiresAt.toMillis() : new Date(before.leaseExpiresAt).getTime();
+  await db.doc(`botWorkspaces/${workspaceId}/botStatus/bot_crabby`).set({ lastHeartbeatAt: new Date(Date.now() - 10 * 60 * 1000) }, { merge: true });
+  const beatAgain = await botApi.route(db, crabby, {
+    method: 'POST', path: '/heartbeat',
+    body: { leaseId: claimed.leaseId, attempt: claimed.attempt, fencingToken: claimed.fencingToken },
+    headers: {},
+  });
+  const after = (await db.doc(`botWorkspaces/${workspaceId}/botStatus/bot_crabby`).get()).data();
+  const afterExp = after.leaseExpiresAt.toMillis ? after.leaseExpiresAt.toMillis() : new Date(after.leaseExpiresAt).getTime();
+  if (!beatAgain.stop || afterExp !== beforeExp) throw new Error('paused heartbeat extended the lease');
+  const wake = require('../netlify/functions/lib/team/wake.js');
+  const mention = await wake.notifyMention(db, { workspaceId, botId: 'bot_crabby', ticketId: created.ticketId });
+  if (!mention.skipped || mention.reason !== 'paused') throw new Error('paused mention still woke the bot');
+  const human = require('../netlify/functions/lib/team/human.js');
+  if (human.pickStartBot) {
+    const picked = await human.pickStartBot(db, workspaceId, { preferredBotId: 'bot_ad' }, Date.now());
+    if (picked) throw new Error('paused workspace still picked a start bot');
+  }
 });
 
 for (const r of results) console.log(r.join(' | '));
