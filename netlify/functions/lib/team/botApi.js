@@ -6,6 +6,7 @@ const tokens = require('./tokens');
 const model = require('./model');
 const { writeAudit } = require('./audit');
 const { DEFAULTS } = require('./defaults');
+const github = require('./github');
 
 const err = (status, code, message, extra) => Object.assign(new Error(message), { status, code, extra });
 
@@ -194,6 +195,18 @@ async function route(db, auth, { method, path, query, body, headers, nowMs = Dat
   if (method === 'POST' && p === '/tickets') return createTicket(db, auth, { fields: (body && body.fields) || body || {}, nowMs });
   const stuck = /^\/tickets\/([^/]+)\/stuck$/.exec(p);
   if (method === 'POST' && stuck) return flagStuck(db, auth, { ticketId: stuck[1], reason: body && body.reason, nowMs });
+  const link = /^\/tickets\/([^/]+)\/pr$/.exec(p);
+  if (method === 'POST' && link) {
+    requireScope(auth.scopes, 'prs:write');
+    return github.linkPullRequest(db, {
+      workspaceId: auth.workspaceId, ticketId: link[1], pr: body || {}, nowMs,
+      actor: { type: 'bot', id: auth.botId, name: auth.bot.displayName },
+    });
+  }
+  if (method === 'POST' && p === '/prs/sync') {
+    requireScope(auth.scopes, 'prs:read');
+    return github.syncPullRequest(db, { workspaceId: auth.workspaceId, prId: body.prId, snapshot: body.snapshot || body, nowMs });
+  }
   throw err(404, 'NOT_FOUND', 'Unknown bot route');
 }
 

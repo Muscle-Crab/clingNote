@@ -82,6 +82,8 @@
         <p class="tm-muted">Out of scope: {{ selected.outOfScope || '—' }}</p>
         <p class="tm-muted">Stop if: {{ selected.stopIf || '—' }}</p>
         <p class="tm-muted">Repo: {{ selected.repo || '—' }} · {{ botName(selected.assigneeBotId) || 'Unassigned' }}</p>
+        <p v-if="selectedPr" class="tm-muted" data-test="ticket-pr">PR: <a :href="selectedPr.url" target="_blank" rel="noopener">{{ selectedPr.repo }}#{{ selectedPr.number }}</a> · {{ selectedPr.reviewStatus }}<span v-if="selectedPr.risky"> · risky</span></p>
+        <button v-if="selectedPr && selectedPr.risky && !selectedPr.mergeApprovedBy" type="button" class="tm-mini" data-test="pr-merge-ok" :disabled="busy || demo" @click="approveMerge">OK risky merge</button>
         <div class="tm-row">
           <button type="button" class="tm-mini" data-test="ticket-ready" :disabled="busy || demo" @click="move('ready')">Ready</button>
           <button type="button" class="tm-mini" data-test="ticket-block" :disabled="busy || demo" @click="toggleBlock">{{ selected.blocked ? 'Unblock' : 'Block' }}</button>
@@ -112,6 +114,7 @@ const board = ref({ tickets: [], members: [], bots: [], workspace: null, me: nul
 const filter = ref('all');
 const creating = ref(false);
 const selected = ref(null);
+const selectedPr = ref(null);
 const form = reactive({ title: '', goal: '', acceptance: '', outOfScope: '', stopIf: '', priority: 'normal', important: false, repo: 'Muscle-Crab/clingNote' });
 const pilotRepo = ref('Muscle-Crab/clingNote');
 const columns = [
@@ -165,9 +168,11 @@ const pause = (botId) => run(() => teamApi('setBotPaused', { workspaceId: worksp
 const stop = (botId) => run(() => teamApi('stopBot', { workspaceId: workspaceId.value, botId }));
 const open = async (t) => {
   selected.value = t;
+  selectedPr.value = t.pr || null;
   if (demo.value) return;
-  try { const d = await teamApi('ticketDetail', { workspaceId: workspaceId.value, ticketId: t.id }); selected.value = d.ticket; } catch (e) { error.value = e.message; }
+  try { const d = await teamApi('ticketDetail', { workspaceId: workspaceId.value, ticketId: t.id }); selected.value = d.ticket; selectedPr.value = d.pr; } catch (e) { error.value = e.message; }
 };
+const approveMerge = () => run(async () => { await teamApi('approvePrMerge', { workspaceId: workspaceId.value, prId: selectedPr.value.id }); selected.value = null; selectedPr.value = null; });
 const create = () => run(async () => {
   await teamApi('createTicket', { workspaceId: workspaceId.value, fields: {
     title: form.title, goal: form.goal, outOfScope: form.outOfScope, stopIf: form.stopIf, priority: form.priority,
