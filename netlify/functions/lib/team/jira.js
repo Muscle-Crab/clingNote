@@ -201,6 +201,9 @@ async function syncTicketLinks(db, { workspaceId, ticketId, uid, patch, fields, 
     const nextParentId = Object.prototype.hasOwnProperty.call(patch, 'parentId')
       ? (patch.parentId || null)
       : (before.parentId || null);
+    if (Object.prototype.hasOwnProperty.call(patch, 'parentId') && Object.prototype.hasOwnProperty.call(patch, 'childIds')) {
+      throw err(400, 'BAD_REQUEST', 'Set parentId or childIds, not both');
+    }
 
     const childIdsWanted = Object.prototype.hasOwnProperty.call(patch, 'childIds')
       ? [...new Set(fields.childIds || [])]
@@ -218,11 +221,18 @@ async function syncTicketLinks(db, { workspaceId, ticketId, uid, patch, fields, 
       if (ancestors.includes(ticketId)) throw err(400, 'BAD_REQUEST', 'Parent link would create a cycle');
     }
     for (const childId of childIdsWanted) {
-      const childSnap = snaps[childId];
-      if (!childSnap || !childSnap.exists || !canAccessTicket(caller, childSnap.data())) throw err(404, 'NOT_FOUND', 'Ticket not found');
+      const childSnap = await tx.get(db.doc(P.ticket(workspaceId, childId)));
+      snaps[childId] = childSnap;
+      if (!childSnap.exists || !canAccessTicket(caller, childSnap.data())) throw err(404, 'NOT_FOUND', 'Ticket not found');
       if (childId === ticketId) throw err(400, 'BAD_REQUEST', 'A ticket cannot be its own child');
+      const child = childSnap.data();
+      if (Object.prototype.hasOwnProperty.call(patch, 'childIds')) {
+        if (!isPersonal(child) && isPersonal(nextTicket)) throw err(400, 'BAD_REQUEST', 'A public ticket cannot have a personal parent');
+        if (isPersonal(child) && !isPersonal(nextTicket)) throw err(400, 'BAD_REQUEST', 'A public parent cannot list a personal child');
+      }
       const ancestors = await ancestorIds(tx, db, workspaceId, ticketId);
       if (ancestors.includes(childId)) throw err(400, 'BAD_REQUEST', 'Parent link would create a cycle');
+      if (child.parentId) await ancestorIds(tx, db, workspaceId, child.parentId);
     }
 
     const now = new Date(nowMs);
@@ -293,10 +303,15 @@ async function syncTicketLinks(db, { workspaceId, ticketId, uid, patch, fields, 
         }
       }
       for (const childId of childIdsWanted) {
-        const child = snaps[childId].data();
-        if (!isPersonal(nextTicket) && isPersonal(child)) continue;
+        const childSnap = await tx.get(db.doc(P.ticket(workspaceId, childId)));
+        snaps[childId] = childSnap;
+        if (!childSnap.exists || !canAccessTicket(caller, childSnap.data())) throw err(404, 'NOT_FOUND', 'Ticket not found');
+        const child = childSnap.data();
+        if (!isPersonal(child) && isPersonal(nextTicket)) throw err(400, 'BAD_REQUEST', 'A public ticket cannot have a personal parent');
+        if (isPersonal(child) && !isPersonal(nextTicket)) throw err(400, 'BAD_REQUEST', 'A public parent cannot list a personal child');
         if (child.parentId && child.parentId !== ticketId) {
-          if (!snaps[child.parentId]) snaps[child.parentId] = await tx.get(db.doc(P.ticket(workspaceId, child.parentId)));
+          const oldParent = await tx.get(db.doc(P.ticket(workspaceId, child.parentId)));
+          snaps[child.parentId] = oldParent;
           dropChild(child.parentId, childId);
         }
         addChild(ticketId, childId, nextTicket, child);

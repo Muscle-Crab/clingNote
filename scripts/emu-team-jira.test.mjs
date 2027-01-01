@@ -367,6 +367,57 @@ await step('a parent chain deeper than the cap is rejected without writes', asyn
   if (stored.parentId) throw new Error('rejected depth write changed the child');
 });
 
+await step('a personal parent cannot adopt a public child through childIds', async () => {
+  const parent = await dispatch(db, owner, { action: 'createPersonal', workspaceId, fields: { title: 'Personal parent', assignee: 'me' } });
+  const child = await dispatch(db, owner, { action: 'createTicket', workspaceId, fields: { title: 'Public adoptee', status: 'ready' } });
+  const before = (await db.doc(`botWorkspaces/${workspaceId}/tickets/${child.ticketId}`).get()).data();
+  try {
+    await dispatch(db, owner, { action: 'updateTicket', workspaceId, ticketId: parent.ticketId, patch: { childIds: [child.ticketId] } });
+    throw new Error('personal parent adopted a public child');
+  } catch (e) {
+    if (e.code !== 'BAD_REQUEST') throw e;
+  }
+  const after = (await db.doc(`botWorkspaces/${workspaceId}/tickets/${child.ticketId}`).get()).data();
+  const parentAfter = (await db.doc(`botWorkspaces/${workspaceId}/tickets/${parent.ticketId}`).get()).data();
+  if (after.parentId !== before.parentId) throw new Error('rejected childIds write changed the public child');
+  if ((parentAfter.childIds || []).includes(child.ticketId)) throw new Error('rejected childIds write changed the parent');
+});
+
+await step('one update cannot set both parentId and childIds', async () => {
+  const a = await dispatch(db, owner, { action: 'createTicket', workspaceId, fields: { title: 'Both A', status: 'ready' } });
+  const b = await dispatch(db, owner, { action: 'createTicket', workspaceId, fields: { title: 'Both B', status: 'ready' } });
+  const before = (await db.doc(`botWorkspaces/${workspaceId}/tickets/${a.ticketId}`).get()).data();
+  try {
+    await dispatch(db, owner, { action: 'updateTicket', workspaceId, ticketId: a.ticketId, patch: { parentId: b.ticketId, childIds: [b.ticketId] } });
+    throw new Error('combined parentId and childIds update was accepted');
+  } catch (e) {
+    if (e.code !== 'BAD_REQUEST') throw e;
+  }
+  const after = (await db.doc(`botWorkspaces/${workspaceId}/tickets/${a.ticketId}`).get()).data();
+  if (after.parentId !== before.parentId || JSON.stringify(after.childIds || []) !== JSON.stringify(before.childIds || [])) {
+    throw new Error('rejected combined update changed links');
+  }
+});
+
+await step('concurrent personal and childIds updates never leave a personal id on a public parent', async () => {
+  for (let i = 0; i < 50; i++) {
+    const parent = await dispatch(db, owner, { action: 'createTicket', workspaceId, fields: { title: `Race parent ${i}`, status: 'ready' } });
+    const child = await dispatch(db, owner, { action: 'createTicket', workspaceId, fields: { title: `Race child ${i}`, status: 'ready' } });
+    await Promise.allSettled([
+      dispatch(db, owner, { action: 'updateTicket', workspaceId, ticketId: child.ticketId, patch: { labels: ['personal'] } }),
+      dispatch(db, owner, { action: 'updateTicket', workspaceId, ticketId: parent.ticketId, patch: { childIds: [child.ticketId] } }),
+    ]);
+    const parentAfter = (await db.doc(`botWorkspaces/${workspaceId}/tickets/${parent.ticketId}`).get()).data();
+    const childAfter = (await db.doc(`botWorkspaces/${workspaceId}/tickets/${child.ticketId}`).get()).data();
+    if ((childAfter.labels || []).includes('personal') && (parentAfter.childIds || []).includes(child.ticketId)) {
+      throw new Error(`trial ${i} left a personal child id on a public parent`);
+    }
+    if ((childAfter.labels || []).includes('personal') && childAfter.parentId === parent.ticketId) {
+      throw new Error(`trial ${i} left a personal child pointing at a public parent`);
+    }
+  }
+});
+
 await step('owner dashboard counts stay off personal tickets the caller cannot see', async () => {
   await dispatch(db, owner, { action: 'createPersonal', workspaceId, fields: { title: 'Private', assignee: 'me' } });
   const dash = await dispatch(db, owner, { action: 'ownerDashboard', workspaceId });
