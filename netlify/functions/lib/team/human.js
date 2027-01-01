@@ -15,6 +15,8 @@ const personal = require('./personal');
 const taskLock = require('./taskLock');
 const jira = require('./jira');
 const attachments = require('./attachments');
+const { listActivity } = require('./activity');
+const { avatarFor, validShape, validColor } = require('./avatars');
 
 const err = (status, code, message) => Object.assign(new Error(message), { status, code });
 const clip = (s, n) => String(s || '').trim().slice(0, n);
@@ -48,7 +50,7 @@ async function bootstrap(db, { uid, email, name, emailVerified, repository = nul
   await model.createWorkspace(db, { workspaceId, name: 'Team', ownerUid: uid, ownerName: name || 'Owner', nowMs, repository: repo });
   await model.createProject(db, { workspaceId, projectId: 'cn', key: 'CN', name: 'ClingNote', repository: repo, nowMs });
   await model.addBotMember(db, { workspaceId, botId: PILOT.botId, ownerUid: uid, displayName: PILOT.botName, accountId: PILOT.accountId, role: 'worker', isLead: true, nowMs });
-  await db.doc(P.member(workspaceId, PILOT.botId)).set({ icon: '🦀', verifiedName: PILOT.botName }, { merge: true });
+  await db.doc(P.member(workspaceId, PILOT.botId)).set({ icon: '🦀', verifiedName: PILOT.botName, avatarShape: 'star', avatarColor: 'red' }, { merge: true });
   await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || uid, action: 'workspace.bootstrap', nowMs });
   return { workspaceId, created: true, repository: repo, pilotBot: PILOT.botName };
 }
@@ -134,7 +136,7 @@ async function createTicket(db, { workspaceId, uid, name, fields, nowMs = Date.n
     workspaceId, ticketId, projectId: fields.projectId || 'cn', nowMs,
     caller: { type: 'human', id: uid },
     fields: {
-      ...fields, title, reporterId: uid, labels,
+      ...fields, title, description: clip(fields.description, 4000), reporterId: uid, labels,
       status: fields.status === 'backlog' ? 'backlog' : (fields.status || 'ready'),
       childIds: [],
       acceptanceCriteria: Array.isArray(fields.acceptanceCriteria) ? fields.acceptanceCriteria.map((x) => clip(x, 200)).filter(Boolean).slice(0, 20) : [],
@@ -285,9 +287,11 @@ async function registerBot(db, { workspaceId, uid, name, bot, nowMs = Date.now()
     workspaceId, botId, ownerUid: uid, displayName, accountId: spec.accountId || 'acct-grok-1',
     role, scopesCeiling, nowMs,
   });
+  const used = (await db.collection(P.members(workspaceId)).get()).docs.map((d) => d.data());
+  const look = avatarFor(botId, spec, used);
   await db.doc(P.member(workspaceId, botId)).set({
     icon: clip(spec.icon, 8) || '🤖', verifiedName: displayName, githubRepos: Array.isArray(spec.githubRepos) ? spec.githubRepos.slice(0, 10) : [],
-    scopesCeiling, role,
+    scopesCeiling, role, ...look,
   }, { merge: true });
   await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: 'bot.register', detail: { botId, displayName, preset: presetOf({ scopesCeiling, role }) }, nowMs });
   return { botId, scopesCeiling, role };
@@ -395,6 +399,20 @@ async function visibleTicketId(db, workspaceId, ticketId, uid) {
   return ticketId;
 }
 
+async function setBotAvatar(db, { workspaceId, uid, name, botId, avatarShape, avatarColor, nowMs = Date.now() }) {
+  const member = await loadHuman(db, workspaceId, uid);
+  requireAdmin(member);
+  const ref = db.doc(P.member(workspaceId, botId));
+  const bot = await ref.get();
+  if (!bot.exists || bot.data().type !== 'bot') throw err(404, 'BOT_NOT_FOUND', 'Bot not found');
+  const shape = validShape(avatarShape);
+  const color = validColor(avatarColor);
+  if (!shape || !color) throw err(400, 'BAD_REQUEST', 'Pick a shape and color from the palette');
+  await ref.set({ avatarShape: shape, avatarColor: color, updatedAt: new Date(nowMs) }, { merge: true });
+  await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: 'bot.avatar', detail: { botId, avatarShape: shape, avatarColor: color }, nowMs });
+  return { ok: true, botId, avatarShape: shape, avatarColor: color };
+}
+
 async function setBotPaused(db, { workspaceId, uid, name, botId, paused, nowMs = Date.now() }) {
   const member = await loadHuman(db, workspaceId, uid);
   requireAdmin(member);
@@ -490,7 +508,7 @@ const ACTIONS = {
   setBotPaused, stopBot, ticketDetail, linkPr, approvePrMerge, saveGithubToken,
   postMessage, listMessages, listPersonal, createPersonal, importPersonal, acceptPersonalImport,
   taskLockStatus, setTaskLock, completePersonal, emergencyUnlock, noteLockAppsChanged,
-  setMemberRole, reassignLive, rankTicket, ownerDashboard, getAttachment,
+  setMemberRole, reassignLive, rankTicket, ownerDashboard, getAttachment, setBotAvatar, listActivity,
 };
 
 const IDENTITY_FIELDS = ['uid', 'email', 'name', 'emailVerified', 'email_verified', 'nowMs'];

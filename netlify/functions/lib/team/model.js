@@ -103,7 +103,7 @@ async function createTicket(db, { workspaceId, ticketId, projectId, fields, nowM
   const key = fields.key || `${projectSnap.data().key}-${counter}`;
   const ticket = {
     projectId, key, kind: fields.kind || 'code', title: fields.title || key,
-    goal: fields.goal || '', acceptanceCriteria: fields.acceptanceCriteria || [],
+    goal: fields.goal || '', description: fields.description || '', acceptanceCriteria: fields.acceptanceCriteria || [],
     outOfScope: fields.outOfScope || '', stopIf: fields.stopIf || '',
     repo: fields.repo || (projectSnap.data().repositories || [])[0] || '',
     targetBranch: fields.targetBranch || projectSnap.data().targetBranch || 'main',

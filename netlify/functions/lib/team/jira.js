@@ -79,7 +79,7 @@ function ticketRecord({ projectId, project, fields, now }) {
     counter,
     ticket: {
       projectId, key, kind: fields.kind || 'code', title: fields.title || key,
-      goal: fields.goal || '', acceptanceCriteria: fields.acceptanceCriteria || [],
+      goal: fields.goal || '', description: fields.description || '', acceptanceCriteria: fields.acceptanceCriteria || [],
       outOfScope: fields.outOfScope || '', stopIf: fields.stopIf || '',
       repo: fields.repo || (project.repositories || [])[0] || '',
       targetBranch: fields.targetBranch || project.targetBranch || 'main',

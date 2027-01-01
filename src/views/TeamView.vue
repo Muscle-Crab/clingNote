@@ -8,7 +8,7 @@
     <template v-else>
       <div class="tm-bots" data-test="team-bots">
         <div v-for="bot in botRows" :key="bot.id" class="tm-bot">
-          <span class="tm-bot-ico" aria-hidden="true">{{ bot.icon }}</span>
+          <BotAvatar :shape="bot.avatarShape" :color="bot.avatarColor" :size="28" />
           <span class="tm-bot-name">{{ bot.name }}</span>
           <span class="tm-bot-state">{{ bot.stateLabel }}</span>
           <span class="tm-bot-acts">
@@ -33,6 +33,17 @@
             <button type="button" class="tm-mini" data-test="bot-issue-key" :disabled="busy || demo" @click="issueBotKey">Issue key</button>
             <button type="button" class="tm-mini" data-test="bot-revoke-keys" :disabled="busy || demo" @click="revokeBotKeys">Revoke keys</button>
           </span>
+          <label class="tm-filter">Shape
+            <select v-model="botShape" data-test="bot-avatar-shape">
+              <option v-for="s in avatarShapes" :key="s" :value="s">{{ s }}</option>
+            </select>
+          </label>
+          <label class="tm-filter">Color
+            <select v-model="botColor" data-test="bot-avatar-color">
+              <option v-for="c in avatarColors" :key="c.id" :value="c.id">{{ c.id }}</option>
+            </select>
+          </label>
+          <button type="button" class="tm-mini" data-test="bot-avatar-save" :disabled="busy || demo" @click="saveBotAvatar">Save avatar</button>
         </div>
         <p v-if="issuedKey" class="tm-muted" data-test="bot-issued-key">Copy this key now. It is shown once: {{ issuedKey }}</p>
         <div class="tm-bot" data-test="bot-add-row">
@@ -72,7 +83,7 @@
               <em v-if="t.important">Important</em>
               <em v-if="t.blocked">Blocked</em>
               <em>{{ t.priority }}</em>
-              <span v-if="botName(t.assigneeBotId)">{{ botName(t.assigneeBotId) }}</span>
+              <AssigneeChip :members="board.members" :assignee-id="assigneeOf(t)" />
             </span>
           </button>
         </section>
@@ -83,6 +94,7 @@
       <form class="tm-panel" @submit.prevent="create">
         <h2>New ticket</h2>
         <label>Title <input v-model="form.title" required maxlength="140" data-test="team-new-title" /></label>
+        <label>Description <textarea v-model="form.description" rows="3" data-test="team-new-description" maxlength="4000" /></label>
         <label>Goal <textarea v-model="form.goal" rows="2" /></label>
         <label>Acceptance <textarea v-model="form.acceptance" rows="2" placeholder="One item per line" /></label>
         <label>Out of scope <input v-model="form.outOfScope" /></label>
@@ -103,6 +115,9 @@
       <div class="tm-panel">
         <p class="tm-card-key">{{ selected.key }}</p>
         <h2>{{ selected.title }}</h2>
+        <AssigneeChip :members="board.members" :assignee-id="assigneeOf(selected)" />
+        <p v-if="selected.description" class="tm-muted">Description</p>
+        <p v-if="selected.description">{{ selected.description }}</p>
         <p class="tm-muted">Goal</p>
         <p>{{ selected.goal }}</p>
         <p v-if="selected.blocked" class="tm-flag">Blocked{{ selected.blockedReason ? ': ' + selected.blockedReason : '' }}</p>
@@ -110,7 +125,7 @@
         <ul><li v-for="(c, i) in selected.acceptanceCriteria || []" :key="i">{{ c }}</li></ul>
         <p class="tm-muted">Out of scope: {{ selected.outOfScope || '—' }}</p>
         <p class="tm-muted">Stop if: {{ selected.stopIf || '—' }}</p>
-        <p class="tm-muted">Repo: {{ selected.repo || '—' }} · {{ botName(selected.assigneeBotId) || 'Unassigned' }} · rank {{ selected.rank || 0 }}</p>
+        <p class="tm-muted">Repo: {{ selected.repo || '—' }} · rank {{ selected.rank || 0 }}</p>
         <p v-if="selected.reviewerBotId || selected.authorBotId" class="tm-muted" data-test="ticket-review-line">Author {{ botName(selected.authorBotId) || '—' }} · Reviewer {{ botName(selected.reviewerBotId) || '—' }} · round {{ selected.reviewRound || 0 }}</p>
         <p v-for="file in selectedAttachments" :key="file.id" class="tm-muted" data-test="ticket-attachment">
           <img v-if="file.src" :src="file.src" :alt="file.name || 'Screenshot'" class="tm-shot" />
@@ -127,6 +142,10 @@
           <button type="button" class="tm-btn" data-test="ticket-approve" :disabled="busy || demo" @click="approve">Approve</button>
           <button type="button" class="tm-mini" data-test="ticket-changes" :disabled="busy || demo" @click="changes">Request changes</button>
         </div>
+        <p v-for="ev in selectedActivity" :key="ev.id" class="tm-muted tm-act" data-test="ticket-activity">
+          <BotAvatar v-if="activityBot(ev)" :shape="activityBot(ev).avatarShape" :color="activityBot(ev).avatarColor" :size="18" />
+          <span>{{ ev.actorName }} · {{ ev.action }}</span>
+        </p>
         <button type="button" class="tm-mini" @click="openMessages('ticket_' + selected.id)">Ticket chat</button>
         <button type="button" class="tm-mini" @click="selected = null">Close</button>
       </div>
@@ -176,6 +195,9 @@ import { useRoute } from 'vue-router';
 import { teamApi } from '@/composables/useTeam';
 import { TEAM_DEMO } from '@/utils/teamDemo';
 import { upload } from '@/services/fileStorage';
+import BotAvatar from '@/components/team/BotAvatar.vue';
+import AssigneeChip from '@/components/team/AssigneeChip.vue';
+import { AVATAR_SHAPES, AVATAR_COLORS, avatarFor } from '@/utils/botAvatar';
 
 const route = useRoute();
 const demo = computed(() => process.env.NODE_ENV === 'development' && route.path === '/__mock/team');
@@ -188,7 +210,7 @@ const filter = ref('all');
 const creating = ref(false);
 const selected = ref(null);
 const selectedPr = ref(null);
-const form = reactive({ title: '', goal: '', acceptance: '', outOfScope: '', stopIf: '', priority: 'normal', important: false, repo: 'Muscle-Crab/clingNote' });
+const form = reactive({ title: '', description: '', goal: '', acceptance: '', outOfScope: '', stopIf: '', priority: 'normal', important: false, repo: 'Muscle-Crab/clingNote' });
 const pilotRepo = ref('Muscle-Crab/clingNote');
 const chatOpen = ref(false);
 const chat = ref([]);
@@ -206,6 +228,11 @@ const botPreset = ref('work');
 const issuedKey = ref('');
 const newBotName = ref('');
 const selectedAttachments = ref([]);
+const selectedActivity = ref([]);
+const botShape = ref('circle');
+const botColor = ref('gray');
+const avatarShapes = AVATAR_SHAPES;
+const avatarColors = AVATAR_COLORS;
 const columns = [
   { id: 'backlog', label: 'Backlog' },
   { id: 'ready', label: 'Ready' },
@@ -217,7 +244,8 @@ const columns = [
 const botRows = computed(() => (board.value.members || []).filter((m) => m.type === 'bot').map((m) => {
   const st = (board.value.bots || []).find((b) => b.id === m.id) || {};
   const stateLabel = st.paused ? 'Paused' : (st.state || 'idle');
-  return { id: m.id, name: m.verifiedName || m.displayName, icon: m.icon || '🤖', stateLabel, preset: m.scopesCeiling && m.scopesCeiling.includes('reviews:write') && m.scopesCeiling.includes('tickets:claim') ? 'work+review' : (m.role === 'reviewer' ? 'review' : (m.role === 'viewer' ? 'viewer' : 'work')) };
+  const look = avatarFor({ ...m, id: m.id }, board.value.members || []);
+  return { id: m.id, name: m.verifiedName || m.displayName, icon: m.icon || '🤖', stateLabel, avatarShape: look.avatarShape, avatarColor: look.avatarColor, preset: m.scopesCeiling && m.scopesCeiling.includes('reviews:write') && m.scopesCeiling.includes('tickets:claim') ? 'work+review' : (m.role === 'reviewer' ? 'review' : (m.role === 'viewer' ? 'viewer' : 'work')) };
 }));
 const prHref = (pr) => {
   const repo = pr && pr.repo;
@@ -229,6 +257,11 @@ const prHref = (pr) => {
 const botName = (id) => {
   const m = (board.value.members || []).find((x) => x.id === id);
   return m ? (m.verifiedName || m.displayName) : '';
+};
+const assigneeOf = (t) => (t && (t.assigneeBotId || t.assigneeHumanUid || (t.status === 'in_review' ? t.authorBotId : ''))) || '';
+const activityBot = (ev) => {
+  const m = (board.value.members || []).find((x) => x.id === ev.actorId && x.type === 'bot');
+  return m ? { ...m, ...avatarFor({ ...m, id: m.id }, board.value.members || []) } : null;
 };
 const ticketsIn = (status) => (board.value.tickets || []).filter((t) => {
   if (t.status !== status) return false;
@@ -339,7 +372,10 @@ const toggleBotMenu = (botId) => {
   issuedKey.value = '';
   const row = botRows.value.find((b) => b.id === botId);
   botPreset.value = (row && row.preset) || 'work';
+  botShape.value = (row && row.avatarShape) || 'circle';
+  botColor.value = (row && row.avatarColor) || 'gray';
 };
+const saveBotAvatar = () => run(() => teamApi('setBotAvatar', { workspaceId: workspaceId.value, botId: botMenuId.value, avatarShape: botShape.value, avatarColor: botColor.value }));
 const saveBotScopes = () => run(() => teamApi('setBotScopes', { workspaceId: workspaceId.value, botId: botMenuId.value, preset: botPreset.value }));
 const issueBotKey = async () => {
   busy.value = true; error.value = '';
@@ -370,17 +406,22 @@ const open = async (t) => {
       shots.push({ ...file, src: await shotSrc(t.id, file.id || file.attachmentId) });
     }
     selectedAttachments.value = shots;
+    selectedActivity.value = [];
+    if ((board.value.me && board.value.me.role) === 'owner') {
+      const act = await teamApi('listActivity', { workspaceId: workspaceId.value, ticketId: t.id });
+      selectedActivity.value = act.events || [];
+    }
   } catch (e) { error.value = e.message; }
 };
 const approveMerge = () => run(async () => { await teamApi('approvePrMerge', { workspaceId: workspaceId.value, prId: selectedPr.value.id }); selected.value = null; selectedPr.value = null; });
 const create = () => run(async () => {
   await teamApi('createTicket', { workspaceId: workspaceId.value, fields: {
-    title: form.title, goal: form.goal, outOfScope: form.outOfScope, stopIf: form.stopIf, priority: form.priority,
+    title: form.title, description: form.description, goal: form.goal, outOfScope: form.outOfScope, stopIf: form.stopIf, priority: form.priority,
     important: form.important, repo: form.repo, status: 'backlog',
     acceptanceCriteria: form.acceptance.split('\n').map((s) => s.trim()).filter(Boolean),
   } });
   creating.value = false;
-  form.title = ''; form.goal = ''; form.acceptance = '';
+  form.title = ''; form.description = ''; form.goal = ''; form.acceptance = '';
 });
 const move = (status) => run(async () => { await teamApi('moveTicket', { workspaceId: workspaceId.value, ticketId: selected.value.id, status }); selected.value = null; });
 const toggleBlock = () => run(async () => { await teamApi('setBlocked', { workspaceId: workspaceId.value, ticketId: selected.value.id, blocked: !selected.value.blocked, reason: 'Blocked from dashboard' }); selected.value = null; });
@@ -432,6 +473,7 @@ onMounted(load);
 .tm-chat { max-height: 40vh; overflow: auto; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
 .tm-chat p { margin: 0; }
 .tm-shot { display: block; max-width: 100%; max-height: 160px; border-radius: 8px; margin-top: 6px; }
+.tm-act { display: flex; align-items: center; gap: 6px; }
 @media (min-width: 900px) {
   .tm-col { flex-basis: 200px; }
   .tm-sheet { align-items: center; }

@@ -93,6 +93,8 @@ Cross-bot review: a worker calls `submit_for_review`, which saves the handoff no
 
 Screenshots: bots with `attachments:write` POST PNG/JPEG/WebP bytes to `/tickets/{id}/attachments`. The server sniffs the content, rejects SVG/HTML and oversized files, and stores the object on the server-only `teamPrivate/` path. Reads go through the bot or owner API. Existing deny-by-default Storage rules already cover that path, so this slice does not change `storage.rules`. Account deletion removes the workspace prefix.
 
+Each bot record stores `avatarShape` and `avatarColor`. Defaults: Nori circle/blue, Ad cloud/orange, Ian rounded square/green, Crabby star/red. Ticket cards, ticket detail, and the ticket activity feed show the assignee chip from `assigneeBotId` or `assigneeHumanUid`. Unassigned tickets show a neutral Unassigned chip. Ticket create includes a Description field.
+
 ## Tests
 
 ```
