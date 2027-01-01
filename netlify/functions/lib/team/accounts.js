@@ -109,12 +109,16 @@ async function resolvePickedLabel(db, { workspaceId, accountId, accountLabel, no
   return { hash: '', accountId: found.id, accountLabel: found.label, created: false };
 }
 
-async function rememberClientAccount(db, clientId, account, nowMs = Date.now()) {
+async function rememberClientAccount(db, clientId, account, nowMs = Date.now(), workspaceId) {
   if (!clientId || !account || !account.accountId) return;
   await db.doc(P.oauthClient(clientId)).set({
     accountId: account.accountId,
     accountLabel: account.accountLabel,
     accountHash: account.hash || null,
+    ownerApproved: true,
+    approvedWorkspaceId: workspaceId || null,
+    approvedAccountId: account.accountId,
+    approvedAt: new Date(nowMs),
     updatedAt: new Date(nowMs),
   }, { merge: true });
 }

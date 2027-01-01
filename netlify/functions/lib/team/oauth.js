@@ -9,6 +9,7 @@ const { writeAudit } = require('./audit');
 const { listUserWorkspaces, loadHuman } = require('./access');
 const { DEFAULT_BOT_SCOPES, normalizeBotScopes } = require('./scopes');
 const accounts = require('./accounts');
+const { isTrustedAccount } = require('./trusted');
 
 const CODE_TTL_MS = 10 * 60 * 1000;
 const CLIENT_NAME_MAX = 40;
@@ -180,6 +181,9 @@ async function previewAuthorize(db, { uid, query }) {
     workspaceId, client, input: query,
   });
   const labels = accounts.publicLabels((await db.doc(P.workspace(workspaceId)).get()).data());
+  // Trust is decided from the client record written at a previous owner approval,
+  // never from a bot-supplied account_id or account_email on this request.
+  const autoApprove = await isTrustedAccount(db, workspaceId, client, query);
   return {
     workspaceId,
     clientId: client.clientId,
@@ -191,7 +195,15 @@ async function previewAuthorize(db, { uid, query }) {
     accountId: resolved ? resolved.accountId : '',
     needsAccountPicker: !resolved,
     accountLabels: labels,
+    autoApprove,
   };
+}
+
+async function previewOrAutoApprove(db, { uid, name, query, nowMs = Date.now() }) {
+  const preview = await previewAuthorize(db, { uid, query });
+  if (!preview.autoApprove) return preview;
+  const approved = await approveAuthorize(db, { uid, name, body: query, nowMs });
+  return { ...preview, ...approved, autoApproved: true };
 }
 
 async function findBotByName(db, workspaceId, botName) {
@@ -261,7 +273,7 @@ async function approveAuthorize(db, { uid, name, body, nowMs = Date.now() }) {
     workspaceId: preview.workspaceId, client, input: body, nowMs,
   });
   if (!account) throw err(400, 'ACCOUNT_REQUIRED', 'Pick an account label');
-  await accounts.rememberClientAccount(db, preview.clientId, account, nowMs);
+  await accounts.rememberClientAccount(db, preview.clientId, account, nowMs, preview.workspaceId);
   const { botId, created, bot } = await ensureBot(db, {
     workspaceId: preview.workspaceId, ownerUid: uid, botName: preview.botName,
     account, scopes: preview.scopes, nowMs,
@@ -383,6 +395,6 @@ function protectedResourceMetadata(origin) {
 
 module.exports = {
   CODE_TTL_MS, SHAPES, COLORS, parseScope, grantScopes, pkceChallenge, lookForNewBot,
-  REGISTER_LIMIT, rateLimitRegister, registerClient, previewAuthorize, approveAuthorize, denyAuthorize, exchangeCode,
+  REGISTER_LIMIT, rateLimitRegister, registerClient, previewAuthorize, previewOrAutoApprove, approveAuthorize, denyAuthorize, exchangeCode,
   originFromEvent, authorizationServerMetadata, protectedResourceMetadata,
 };

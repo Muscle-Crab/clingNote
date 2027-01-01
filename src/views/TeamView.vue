@@ -59,6 +59,18 @@
         <label v-if="isOwner" v-for="row in accountLabels" :key="row.id" class="tm-filter tm-filter--repo">{{ row.label }}
           <input :value="row.label" :data-test="'team-account-label-' + row.id" maxlength="40" @change="renameLabel(row.id, $event.target.value)" />
         </label>
+        <label v-if="isOwner" class="tm-filter tm-filter--repo">Trusted
+          <select v-model="trustedDraft" data-test="team-trusted-account">
+            <option disabled value="">Account label</option>
+            <option v-for="row in accountLabels" :key="row.id" :value="row.id">{{ row.label }}</option>
+          </select>
+          <button type="button" class="tm-mini" data-test="team-trusted-add" :disabled="busy || demo || !trustedDraft" @click="addTrusted">Add</button>
+        </label>
+        <p v-if="isOwner && trustedAccounts.length" class="tm-muted" data-test="team-trusted-list">
+          <span v-for="row in trustedAccounts" :key="row.accountId">{{ trustedLabel(row.accountId) }}
+            <button type="button" class="tm-mini" :data-test="'team-trusted-remove-' + row.accountId" :disabled="busy || demo" @click="removeTrusted(row.accountId)">Remove</button>
+          </span>
+        </p>
       </div>
       <div class="tm-board" data-test="team-board">
         <section v-for="col in columns" :key="col.id" class="tm-col" :data-test="'team-col-' + col.id">
@@ -219,6 +231,8 @@ const columns = [
 ];
 
 const issuedKey = ref(null);
+const trustedDraft = ref('');
+const trustedAccounts = computed(() => (board.value.workspace && board.value.workspace.trustedAccounts) || []);
 const botRows = computed(() => (board.value.members || []).filter((m) => m.type === 'bot').map((m) => {
   const st = (board.value.bots || []).find((b) => b.id === m.id) || {};
   const stateLabel = st.paused ? 'Paused' : (st.state || 'idle');
@@ -237,6 +251,10 @@ const botAccount = (id) => {
   return m ? (m.accountLabel || '') : '';
 };
 const accountLabels = computed(() => (board.value.workspace && board.value.workspace.accountLabels) || []);
+const trustedLabel = (accountId) => {
+  const found = accountLabels.value.find((row) => row.id === accountId);
+  return found ? found.label : accountId;
+};
 const ticketsIn = (status) => (board.value.tickets || []).filter((t) => {
   if (t.status !== status) return false;
   if (filter.value === 'important') return !!t.important;
@@ -273,6 +291,11 @@ const mergeApprovalOn = computed(() => {
 });
 const saveMergeApproval = (event) => run(() => teamApi('setMergeApproval', { workspaceId: workspaceId.value, mergeApproval: !!event.target.checked }));
 const renameLabel = (accountId, label) => run(() => teamApi('renameAccountLabel', { workspaceId: workspaceId.value, accountId, label }));
+const addTrusted = () => run(async () => {
+  await teamApi('addTrustedAccount', { workspaceId: workspaceId.value, accountId: trustedDraft.value });
+  trustedDraft.value = '';
+});
+const removeTrusted = (accountId) => run(() => teamApi('removeTrustedAccount', { workspaceId: workspaceId.value, accountId }));
 const openMessages = async (channelId, toId) => {
   chatOpen.value = true;
   chatChannel.value = channelId || '';

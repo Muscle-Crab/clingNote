@@ -10,6 +10,7 @@ const { BOARD, assertMove } = require('./workflow');
 const { DEFAULTS, PILOT, pilotRepository } = require('./defaults');
 const { DEFAULT_BOT_SCOPES, normalizeBotScopes } = require('./scopes');
 const accounts = require('./accounts');
+const trusted = require('./trusted');
 const github = require('./github');
 const messages = require('./messages');
 const personal = require('./personal');
@@ -137,7 +138,12 @@ async function board(db, { workspaceId, uid }) {
     botRows.push(row);
   }
   return {
-    workspace: { id: ws.id, ...ws.data(), accountLabels: accounts.publicLabels(ws.data()) },
+    workspace: {
+      id: ws.id, ...ws.data(),
+      accountLabels: accounts.publicLabels(ws.data()),
+      trustedAccounts: trusted.trustedList(ws.data()),
+      trustedAccountLimit: trusted.TRUSTED_ACCOUNT_LIMIT,
+    },
     me: member,
     members: membersFresh.docs.map((d) => {
       const row = accounts.publicMember({ id: d.id, ...d.data() });
@@ -533,6 +539,8 @@ async function reassignLive(db, ctx) { return jira.reassignLive(db, ctx); }
 async function rankTicket(db, ctx) { return jira.rankTicket(db, ctx); }
 async function ownerDashboard(db, ctx) { return jira.ownerDashboard(db, ctx); }
 async function renameAccountLabel(db, ctx) { return accounts.renameAccountLabel(db, ctx); }
+async function addTrustedAccount(db, ctx) { return trusted.addTrustedAccount(db, ctx); }
+async function removeTrustedAccount(db, ctx) { return trusted.removeTrustedAccount(db, ctx); }
 
 const ACTIONS = {
   session, bootstrap, setPilotRepo, board, createTicket, updateTicket, moveTicket, setBlocked,
@@ -541,6 +549,7 @@ const ACTIONS = {
   postMessage, listMessages, listPersonal, createPersonal, importPersonal, acceptPersonalImport,
   taskLockStatus, setTaskLock, completePersonal, emergencyUnlock, noteLockAppsChanged,
   setMemberRole, reassignLive, rankTicket, ownerDashboard, attachScreenshot, readScreenshot, renameAccountLabel,
+  addTrustedAccount, removeTrustedAccount,
 };
 
 const IDENTITY_FIELDS = ['uid', 'email', 'name', 'emailVerified', 'email_verified', 'nowMs'];

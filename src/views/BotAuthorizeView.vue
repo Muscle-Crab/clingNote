@@ -117,6 +117,10 @@ onMounted(async () => {
     accountLabel.value = preview.accountLabel || '';
     accountLabels.value = preview.accountLabels || [];
     needsAccountPicker.value = !!preview.needsAccountPicker;
+    if (preview.autoApproved && preview.redirectTo) {
+      finish(preview.redirectTo);
+      return;
+    }
     ready.value = true;
   } catch (e) { error.value = e.message; }
 });
