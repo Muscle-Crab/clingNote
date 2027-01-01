@@ -1,6 +1,7 @@
 <template>
   <section v-if="visible" class="tbh" data-test="team-boss-home">
     <h2 class="tbh-title">Team</h2>
+    <button type="button" class="tbh-pause" data-test="team-boss-pause" @click="togglePause">{{ view.paused ? 'Resume all bots' : 'Pause all bots' }}</button>
     <div class="tbh-bots">
       <article v-for="bot in view.bots" :key="bot.id" class="tbh-bot" :data-test="'team-boss-bot-' + bot.id">
         <BotBlob :shape="bot.avatarShape || 'circle'" :color="bot.avatarColor || 'gray'" :size="28" />
@@ -61,7 +62,7 @@ const props = defineProps({
 });
 
 const visible = ref(false);
-const view = ref({ bots: [], reviews: [], screenshots: [], prs: [], activity: [], members: [] });
+const view = ref({ paused: false, bots: [], reviews: [], screenshots: [], prs: [], activity: [], members: [] });
 const shots = ref([]);
 const workspaceId = ref('');
 let timer = null;
@@ -79,8 +80,8 @@ const loadShots = async () => {
   const next = [];
   for (const shot of (view.value.screenshots || []).slice(0, 4)) {
     try {
-      const file = await teamApi('getAttachment', { workspaceId: workspaceId.value, ticketId: shot.ticketId, attachmentId: shot.attachmentId });
-      next.push({ ...shot, src: `data:${file.contentType};base64,${file.contentBase64}` });
+      const file = await teamApi('readScreenshot', { workspaceId: workspaceId.value, ticketId: shot.ticketId, attachmentId: shot.attachmentId });
+      next.push({ ...shot, src: `data:${file.contentType};base64,${file.dataBase64}` });
     } catch (e) { /* owner-only read; skip a missing file */ }
   }
   shots.value = next;
@@ -116,6 +117,12 @@ onMounted(() => {
 });
 onBeforeUnmount(() => { if (timer) clearInterval(timer); });
 watch(() => props.uid, load);
+
+const togglePause = async () => {
+  if (props.demoView || !workspaceId.value) return;
+  await teamApi('setWorkspacePaused', { workspaceId: workspaceId.value, paused: !view.value.paused });
+  await load();
+};
 </script>
 
 <style scoped>
@@ -130,4 +137,5 @@ watch(() => props.uid, load);
 .tbh-shots img { width: 72px; height: 72px; object-fit: cover; border-radius: 10px; }
 .tbh-shots figcaption { font-size: 11px; max-width: 72px; }
 .tbh a { color: inherit; }
+.tbh-pause { margin: 0 0 8px; }
 </style>

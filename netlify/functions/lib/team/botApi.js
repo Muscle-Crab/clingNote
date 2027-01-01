@@ -244,6 +244,11 @@ async function route(db, auth, { method, path, query, body, headers, nowMs = Dat
   const attempt = Number(headers['x-team-attempt'] || (body && body.attempt));
   const fencingToken = headers['x-team-fencing'] || (body && body.fencingToken);
   const p = String(path || '/').replace(/\/+$/, '') || '/';
+  const mutating = method !== 'GET' && p !== '/heartbeat';
+  if (mutating) {
+    const pause = require('./pause');
+    await pause.assertNotPaused(db, auth.workspaceId, auth.botId);
+  }
   if (method === 'GET' && p === '/inbox') {
     requireScope(auth.scopes, 'events:read');
     const inbox = require('./inbox');

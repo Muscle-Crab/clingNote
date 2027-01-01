@@ -280,6 +280,11 @@ async function markWakeFailed(db, jobRef, row, error, nowMs, exhausted) {
 
 async function notifyInbox(db, { workspaceId, botId, event, nowMs = Date.now() }) {
   if (!botId || !event) return { skipped: true };
+  try {
+    const pause = require('./pause');
+    const state = await pause.pauseState(db, workspaceId, botId);
+    if (state.paused) return { skipped: true, reason: 'paused' };
+  } catch (e) { /* pause check stays best-effort before wake */ }
   const botSnap = await db.doc(P.member(workspaceId, botId)).get();
   if (!botSnap.exists || botSnap.data().type !== 'bot') return { skipped: true };
   const wakeUrl = botSnap.data().wakeUrl;
