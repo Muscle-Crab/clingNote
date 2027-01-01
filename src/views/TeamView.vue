@@ -82,6 +82,8 @@
         <p class="tm-muted">Out of scope: {{ selected.outOfScope || '—' }}</p>
         <p class="tm-muted">Stop if: {{ selected.stopIf || '—' }}</p>
         <p class="tm-muted">Repo: {{ selected.repo || '—' }} · {{ botName(selected.assigneeBotId) || 'Unassigned' }}</p>
+        <p v-if="selectedPr && prHref(selectedPr)" class="tm-muted" data-test="ticket-pr">PR: <a :href="prHref(selectedPr)" target="_blank" rel="noopener noreferrer">{{ selectedPr.repo }}#{{ selectedPr.number }}</a> · {{ selectedPr.reviewStatus }}<span v-if="selectedPr.risky"> · risky</span></p>
+        <button v-if="selectedPr && selectedPr.risky && !selectedPr.mergeApprovedBy" type="button" class="tm-mini" data-test="pr-merge-ok" :disabled="busy || demo" @click="approveMerge">OK risky merge</button>
         <div class="tm-row">
           <button type="button" class="tm-mini" data-test="ticket-ready" :disabled="busy || demo" @click="move('ready')">Ready</button>
           <button type="button" class="tm-mini" data-test="ticket-block" :disabled="busy || demo" @click="toggleBlock">{{ selected.blocked ? 'Unblock' : 'Block' }}</button>
@@ -112,6 +114,7 @@ const board = ref({ tickets: [], members: [], bots: [], workspace: null, me: nul
 const filter = ref('all');
 const creating = ref(false);
 const selected = ref(null);
+const selectedPr = ref(null);
 const form = reactive({ title: '', goal: '', acceptance: '', outOfScope: '', stopIf: '', priority: 'normal', important: false, repo: 'Muscle-Crab/clingNote' });
 const pilotRepo = ref('Muscle-Crab/clingNote');
 const columns = [
@@ -127,6 +130,13 @@ const botRows = computed(() => (board.value.members || []).filter((m) => m.type 
   const stateLabel = st.paused ? 'Paused' : (st.state || 'idle');
   return { id: m.id, name: m.verifiedName || m.displayName, icon: m.icon || '🤖', stateLabel };
 }));
+const prHref = (pr) => {
+  const repo = pr && pr.repo;
+  const n = Number(pr && pr.number);
+  if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo) || !Number.isInteger(n) || n < 1) return '';
+  const expected = `https://github.com/${repo}/pull/${n}`;
+  return pr.url === expected ? expected : '';
+};
 const botName = (id) => {
   const m = (board.value.members || []).find((x) => x.id === id);
   return m ? (m.verifiedName || m.displayName) : '';
@@ -165,9 +175,11 @@ const pause = (botId) => run(() => teamApi('setBotPaused', { workspaceId: worksp
 const stop = (botId) => run(() => teamApi('stopBot', { workspaceId: workspaceId.value, botId }));
 const open = async (t) => {
   selected.value = t;
+  selectedPr.value = t.pr || null;
   if (demo.value) return;
-  try { const d = await teamApi('ticketDetail', { workspaceId: workspaceId.value, ticketId: t.id }); selected.value = d.ticket; } catch (e) { error.value = e.message; }
+  try { const d = await teamApi('ticketDetail', { workspaceId: workspaceId.value, ticketId: t.id }); selected.value = d.ticket; selectedPr.value = d.pr; } catch (e) { error.value = e.message; }
 };
+const approveMerge = () => run(async () => { await teamApi('approvePrMerge', { workspaceId: workspaceId.value, prId: selectedPr.value.id }); selected.value = null; selectedPr.value = null; });
 const create = () => run(async () => {
   await teamApi('createTicket', { workspaceId: workspaceId.value, fields: {
     title: form.title, goal: form.goal, outOfScope: form.outOfScope, stopIf: form.stopIf, priority: form.priority,
