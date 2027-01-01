@@ -25,15 +25,9 @@ async function setMemberRole(db, { workspaceId, uid, name, memberId, role, nowMs
 async function reassignLive(db, { workspaceId, uid, name, ticketId, botId, nowMs = Date.now() }) {
   const member = await loadHuman(db, workspaceId, uid);
   requireAdmin(member);
-  const snap = await loadAccessibleTicket(db, workspaceId, ticketId, { type: 'human', id: uid });
-  const ticket = snap.data();
-  if (ticket.assigneeBotId) {
-    await claims.forceRelease(db, { workspaceId, botId: ticket.assigneeBotId, nowMs, reason: 'reassigned by owner' });
-  }
-  await db.doc(P.ticket(workspaceId, ticketId)).set({ status: 'ready', assigneeBotId: null, updatedAt: new Date(nowMs) }, { merge: true });
-  const result = await claims.assignTicket(db, {
-    workspaceId, botId, ticketId, assignedBy: uid, balanceOverride: true,
-    idempotencyKey: `reassign-${ticketId}-${botId}-${nowMs}`, nowMs,
+  await loadAccessibleTicket(db, workspaceId, ticketId, { type: 'human', id: uid });
+  const result = await claims.reassignLiveTicket(db, {
+    workspaceId, ticketId, botId, assignedBy: uid, nowMs,
   });
   await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: 'ticket.reassign', ticketId, detail: { botId }, nowMs });
   return result;

@@ -138,6 +138,28 @@ async function loadHumanTicket(db, workspaceId, ticketId, uid) {
   return loadAccessibleTicket(db, workspaceId, ticketId, { type: 'human', id: uid });
 }
 
+async function visibleChildIds(db, workspaceId, uid, childIds) {
+  if (!Array.isArray(childIds)) throw err(400, 'BAD_REQUEST', 'childIds must be an array');
+  const visible = [];
+  for (const childId of childIds) {
+    const child = await db.doc(P.ticket(workspaceId, childId)).get();
+    if (!child.exists || !canAccessTicket({ type: 'human', id: uid }, child.data())) {
+      throw err(404, 'NOT_FOUND', 'Ticket not found');
+    }
+    visible.push(childId);
+  }
+  return visible;
+}
+
+async function readableChildIds(db, workspaceId, uid, childIds) {
+  const visible = [];
+  for (const childId of childIds || []) {
+    const child = await db.doc(P.ticket(workspaceId, childId)).get();
+    if (child.exists && canAccessTicket({ type: 'human', id: uid }, child.data())) visible.push(childId);
+  }
+  return visible;
+}
+
 async function updateTicket(db, { workspaceId, uid, name, ticketId, patch, nowMs = Date.now() }) {
   const member = await loadHuman(db, workspaceId, uid);
   requireWrite(member);
@@ -148,6 +170,12 @@ async function updateTicket(db, { workspaceId, uid, name, ticketId, patch, nowMs
   allowed.forEach((k) => { if (Object.prototype.hasOwnProperty.call(patch, k)) next[k] = patch[k]; });
   if (Object.prototype.hasOwnProperty.call(patch, 'labels')) {
     next.labels = personal.assertPersonalLabelChange(snap.data(), uid, patch.labels);
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, 'childIds')) {
+    next.childIds = await visibleChildIds(db, workspaceId, uid, patch.childIds);
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, 'parentId') && patch.parentId) {
+    await loadHumanTicket(db, workspaceId, patch.parentId, uid);
   }
   if (next.title) next.title = clip(next.title, 140);
   if (patch.requirementsBump) next.requirementsVersion = (snap.data().requirementsVersion || 1) + 1;
@@ -327,11 +355,12 @@ async function ticketDetail(db, { workspaceId, uid, ticketId }) {
   const pr = prSnap && prSnap.exists && (!prSnap.data().ticketId || prSnap.data().ticketId === ticketId)
     ? { id: prSnap.id, ...prSnap.data() }
     : null;
+  const children = await readableChildIds(db, workspaceId, uid, ticket.childIds);
   return {
-    ticket: { id: snap.id, ...snap.data() },
+    ticket: { id: snap.id, ...snap.data(), childIds: children },
     handoffs: handoffs.docs.map((d) => ({ id: d.id, ...d.data() })),
     pr,
-    children: (ticket.childIds || []),
+    children,
   };
 }
 

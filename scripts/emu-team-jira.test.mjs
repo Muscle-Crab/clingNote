@@ -67,6 +67,42 @@ await step('owner can reassign live work and rank the backlog', async () => {
   if (ranked.rank !== 1) throw new Error('rank not saved');
 });
 
+await step('reassigning one ticket does not release a bot working on another ticket', async () => {
+  await dispatch(db, owner, { action: 'stopBot', workspaceId, botId: 'bot_helper' });
+  await dispatch(db, owner, { action: 'setBotPaused', workspaceId, botId: 'bot_helper', paused: false });
+  const active = await dispatch(db, owner, { action: 'createTicket', workspaceId, fields: { title: 'Active A', status: 'ready' } });
+  const other = await dispatch(db, owner, { action: 'createTicket', workspaceId, fields: { title: 'Other B', status: 'ready' } });
+  await dispatch(db, owner, { action: 'assignTicket', workspaceId, ticketId: active.ticketId, botId: 'bot_crabby' });
+  await db.doc(`botWorkspaces/${workspaceId}/tickets/${other.ticketId}`).set({ assigneeBotId: 'bot_crabby', status: 'ready' }, { merge: true });
+  try {
+    await dispatch(db, owner, { action: 'reassignLive', workspaceId, ticketId: other.ticketId, botId: 'bot_helper' });
+  } catch (e) {
+    throw new Error(`reassign of B failed: ${e.code || e.message}`);
+  }
+  const a = (await db.doc(`botWorkspaces/${workspaceId}/tickets/${active.ticketId}`).get()).data();
+  const b = (await db.doc(`botWorkspaces/${workspaceId}/tickets/${other.ticketId}`).get()).data();
+  if (a.assigneeBotId !== 'bot_crabby' || a.status !== 'in_progress') throw new Error('reassigning B released in-progress A');
+  if (b.assigneeBotId !== 'bot_helper') throw new Error('B was not reassigned');
+});
+
+await step('childIds cannot point at another member personal ticket', async () => {
+  await model.addHumanMember(db, { workspaceId, uid: 'ZZJIRAOther', displayName: 'Other', role: 'admin' });
+  const other = { uid: 'ZZJIRAOther', email: 'other@example.test', name: 'Other' };
+  const secret = await dispatch(db, other, { action: 'createPersonal', workspaceId, fields: { title: 'Other secret', assignee: 'me' } });
+  const parent = await dispatch(db, owner, { action: 'createTicket', workspaceId, fields: { title: 'Parent leak', status: 'ready' } });
+  try {
+    await dispatch(db, owner, { action: 'updateTicket', workspaceId, ticketId: parent.ticketId, patch: { childIds: [secret.ticketId] } });
+    throw new Error('admin linked another member personal ticket');
+  } catch (e) {
+    if (e.code !== 'NOT_FOUND') throw e;
+  }
+  await db.doc(`botWorkspaces/${workspaceId}/tickets/${parent.ticketId}`).set({ childIds: [secret.ticketId] }, { merge: true });
+  const detail = await dispatch(db, owner, { action: 'ticketDetail', workspaceId, ticketId: parent.ticketId });
+  if ((detail.children || []).includes(secret.ticketId) || (detail.ticket.childIds || []).includes(secret.ticketId)) {
+    throw new Error('ticketDetail returned another member personal child id');
+  }
+});
+
 await step('owner dashboard counts stay off personal tickets the caller cannot see', async () => {
   await dispatch(db, owner, { action: 'createPersonal', workspaceId, fields: { title: 'Private', assignee: 'me' } });
   const dash = await dispatch(db, owner, { action: 'ownerDashboard', workspaceId });
