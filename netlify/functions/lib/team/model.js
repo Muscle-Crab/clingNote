@@ -115,7 +115,7 @@ async function createTicket(db, { workspaceId, ticketId, projectId, fields, nowM
     blocked: !!fields.blocked, blockedReason: fields.blockedReason || null,
     changesRequested: !!fields.changesRequested, interrupted: false, waitingForReviewSlot: false,
     reviewRound: 0, currentPrId: null, requirementsVersion: 1, attempt: null, failureCount: 0,
-    important: !!fields.important, rank: Number.isFinite(fields.rank) ? fields.rank : counter,
+    important: !!fields.important, mustDo: !!fields.mustDo, rank: Number.isFinite(fields.rank) ? fields.rank : counter,
     dueDate: fields.dueDate || null, assigneeHumanUid: fields.assigneeHumanUid || null,
     mergeApprovedBy: null, mergeApprovedAt: null, stuck: false, stuckReason: null,
     createdAt: now, updatedAt: now, version: 1,
