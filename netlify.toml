@@ -9,11 +9,9 @@ to = "https://clingnote-463b4.firebaseapp.com/__/auth/:splat"
 status = 200
 force = true
 
-[[redirects]]
-from = "/__/firebase/*"
-to = "https://clingnote-463b4.firebaseapp.com/__/firebase/:splat"
-status = 200
-force = true
+# Do not proxy /__/firebase/* to firebaseapp.com. That host returns 404 for
+# /__/firebase/init.json on this project. The auth helper fetches init.json from
+# the app origin, so the file is served from public/__/firebase/init.json.
 
 [[redirects]]
 from = "/*"
