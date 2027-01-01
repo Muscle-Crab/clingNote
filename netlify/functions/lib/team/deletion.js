@@ -159,10 +159,8 @@ async function deleteLaterCollections(db, workspaceId) {
   const members = await db.collection(P.members(workspaceId)).get();
   for (const member of members.docs) {
     if (member.data().type !== 'bot') continue;
-    const events = await db.collection(`botInbox/${member.id}/events`).get();
-    for (const event of events.docs) {
-      if (!event.data().workspaceId || event.data().workspaceId === workspaceId) await event.ref.delete();
-    }
+    const events = await db.collection(`${P.workspace(workspaceId)}/botInbox/${member.id}/events`).get();
+    for (const event of events.docs) await event.ref.delete();
   }
   const tickets = await db.collection(P.tickets(workspaceId)).get();
   for (const ticket of tickets.docs) {
