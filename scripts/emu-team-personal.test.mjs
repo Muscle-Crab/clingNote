@@ -64,6 +64,25 @@ await step('personal lists and imports stay scoped to the caller', async () => {
   }
 });
 
+await step('ticketDetail hides another member personal ticket', async () => {
+  const ownerList = await dispatch(db, owner, { action: 'listPersonal', workspaceId, today: '2027-01-01' });
+  const mine = ownerList.backlog.find((t) => t.title === 'Call pharmacy');
+  const other = { uid: 'ZZPEROther', email: 'other@example.test', name: 'Other' };
+  await db.doc(`botWorkspaces/${workspaceId}/members/ZZPEROther`).set({ role: 'member' }, { merge: true });
+  const seen = await dispatch(db, owner, { action: 'ticketDetail', workspaceId, ticketId: mine.id });
+  if (!seen.ticket || seen.ticket.title !== 'Call pharmacy') throw new Error('owner could not read own personal ticket');
+  try {
+    await dispatch(db, other, { action: 'ticketDetail', workspaceId, ticketId: mine.id });
+    throw new Error('expected NOT_FOUND');
+  } catch (e) {
+    if (e.code !== 'NOT_FOUND') throw e;
+  }
+  const otherList = await dispatch(db, other, { action: 'listPersonal', workspaceId, today: '2027-01-01' });
+  const theirs = otherList.backlog.find((t) => t.title === 'Other errand');
+  const otherSeen = await dispatch(db, other, { action: 'ticketDetail', workspaceId, ticketId: theirs.id });
+  if (!otherSeen.ticket || otherSeen.ticket.title !== 'Other errand') throw new Error('assignee could not read own personal ticket');
+});
+
 await step('bots cannot read personal tickets unless assigned to them', async () => {
   const issued = await dispatch(db, owner, { action: 'issueKey', workspaceId, botId: 'bot_crabby' });
   const auth = await botApi.authenticate(db, issued.token);
