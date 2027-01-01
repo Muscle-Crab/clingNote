@@ -63,6 +63,10 @@ Pilot defaults: one bot named Crabby, repository `Muscle-Crab/clingNote` until D
 - Pilot repository default: `Muscle-Crab/clingNote` (easy to change; final repo still undecided)
 - Notifications: `digest-plus-urgent`
 
+## Personal photo import
+
+A photo or screenshot of notes can be extracted into draft tasks when `OPENAI_API_KEY` or `GEMINI_API_KEY` is set. `TEAM_PHOTO_IMPORT=0` turns photo import off. Without a key, paste the notes as text. Dalton reviews the drafts; accepted items go to the backlog with no auto-scheduling. Gmail to-do import is a follow-up.
+
 ## Tests
 
 ```

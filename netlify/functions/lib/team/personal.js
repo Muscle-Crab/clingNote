@@ -24,6 +24,73 @@ function extractTasksFromText(text) {
     .map((title) => ({ title, goal: title, dueDate: null }));
 }
 
+const PHOTO_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+
+function photoImportEnabled(env = process.env) {
+  if (env.TEAM_PHOTO_IMPORT === '0') return false;
+  return !!(env.OPENAI_API_KEY || env.GEMINI_API_KEY);
+}
+
+function parseExtractedJson(raw) {
+  const text = String(raw || '').trim();
+  const start = text.indexOf('[');
+  const end = text.lastIndexOf(']');
+  if (start < 0 || end <= start) return extractTasksFromText(text);
+  try {
+    const rows = JSON.parse(text.slice(start, end + 1));
+    if (!Array.isArray(rows)) return extractTasksFromText(text);
+    return rows.map((row) => {
+      const title = clip(typeof row === 'string' ? row : (row && (row.title || row.task)), 140);
+      return title ? { title, goal: title, dueDate: null } : null;
+    }).filter(Boolean).slice(0, 30);
+  } catch (e) {
+    return extractTasksFromText(text);
+  }
+}
+
+async function extractTasksFromImage({ imageBase64, mimeType, env = process.env, fetchImpl = fetch }) {
+  if (!photoImportEnabled(env)) {
+    throw err(409, 'PHOTO_IMPORT_UNAVAILABLE', 'Photo import needs OPENAI_API_KEY or GEMINI_API_KEY. Paste the notes as text instead.');
+  }
+  const mime = PHOTO_TYPES.has(mimeType) ? mimeType : 'image/jpeg';
+  const raw = String(imageBase64 || '').replace(/^data:[^;]+;base64,/, '');
+  if (!raw || raw.length > 2_000_000) throw err(400, 'BAD_REQUEST', 'Photo is missing or too large');
+  const prompt = 'Extract to-do tasks from this photo or screenshot of notes. Return only a JSON array of objects with a title field. No dates.';
+  if (env.OPENAI_API_KEY) {
+    const r = await fetchImpl('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: env.OPENAI_MODEL || 'gpt-4o-mini',
+        temperature: 0,
+        max_tokens: 800,
+        messages: [{
+          role: 'user',
+          content: [
+            { type: 'text', text: prompt },
+            { type: 'image_url', image_url: { url: `data:${mime};base64,${raw}` } },
+          ],
+        }],
+      }),
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw err(502, 'PHOTO_IMPORT_FAILED', 'Could not read that photo');
+    return parseExtractedJson(data.choices?.[0]?.message?.content || '');
+  }
+  const r = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(env.GEMINI_MODEL || 'gemini-2.5-flash')}:generateContent`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
+    body: JSON.stringify({
+      contents: [{ role: 'user', parts: [{ text: prompt }, { inlineData: { mimeType: mime, data: raw } }] }],
+      generationConfig: { temperature: 0, maxOutputTokens: 800 },
+    }),
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw err(502, 'PHOTO_IMPORT_FAILED', 'Could not read that photo');
+  const content = ((data.candidates || [])[0] && data.candidates[0].content && data.candidates[0].content.parts || []).map((p) => p.text || '').join('');
+  return parseExtractedJson(content);
+}
+
 function ownsPersonal(ticket, uid) {
   return ticket.reporterId === uid || ticket.assigneeHumanUid === uid;
 }
@@ -81,15 +148,19 @@ async function createPersonal(db, { workspaceId, uid, name, fields, nowMs = Date
   return { ticketId, ticket };
 }
 
-async function importDraft(db, { workspaceId, uid, text, nowMs = Date.now() }) {
+async function importDraft(db, { workspaceId, uid, text, imageBase64, mimeType, nowMs = Date.now(), env = process.env, fetchImpl = fetch }) {
   const member = await loadHuman(db, workspaceId, uid);
   requireWrite(member);
-  const extracted = extractTasksFromText(text);
+  const fromPhoto = !!imageBase64;
+  const extracted = fromPhoto
+    ? await extractTasksFromImage({ imageBase64, mimeType, env, fetchImpl })
+    : extractTasksFromText(text);
   const id = `imp_${nowMs}`;
   await db.doc(`${P.workspace(workspaceId)}/imports/${id}`).set({
-    id, uid, text: clip(text, 8000), extracted, status: 'review', createdAt: new Date(nowMs),
+    id, uid, text: clip(fromPhoto ? (text || 'Photo import') : text, 8000), extracted,
+    source: fromPhoto ? 'photo' : 'text', status: 'review', createdAt: new Date(nowMs),
   });
-  return { importId: id, extracted };
+  return { importId: id, extracted, source: fromPhoto ? 'photo' : 'text', photoImport: photoImportEnabled(env) };
 }
 
 async function acceptImport(db, { workspaceId, uid, name, importId, accepted, nowMs = Date.now() }) {
@@ -112,6 +183,7 @@ async function acceptImport(db, { workspaceId, uid, name, importId, accepted, no
 }
 
 module.exports = {
-  bucketOf, extractTasksFromText, listPersonal, createPersonal, importDraft, acceptImport,
+  bucketOf, extractTasksFromText, extractTasksFromImage, parseExtractedJson, photoImportEnabled,
+  listPersonal, createPersonal, importDraft, acceptImport,
   ownsPersonal, isPersonal, assertHumanTicketAccess, assertPersonalLabelChange,
 };

@@ -123,6 +123,7 @@
         <p class="tm-muted">Today {{ personal.today.length }} · Upcoming {{ personal.upcoming.length }} · Backlog {{ personal.backlog.length }}</p>
         <p v-for="t in [...personal.today, ...personal.upcoming, ...personal.backlog]" :key="t.id">{{ t.title }}</p>
         <textarea v-model="importText" rows="3" data-test="personal-import" placeholder="Paste notes. One task per line." />
+        <input type="file" accept="image/*" data-test="personal-photo" @change="onPersonalPhoto" />
         <div class="tm-row">
           <button type="button" class="tm-mini" :disabled="busy || demo" @click="extractPersonal">Extract</button>
           <button type="button" class="tm-btn" :disabled="busy || demo || !drafts.length" @click="acceptPersonal">Accept to backlog</button>
@@ -236,6 +237,19 @@ const openPersonal = async () => {
 };
 const extractPersonal = () => run(async () => {
   const r = await teamApi('importPersonal', { workspaceId: workspaceId.value, text: importText.value });
+  drafts.value = r.extracted || [];
+  importId.value = r.importId;
+});
+const onPersonalPhoto = (e) => run(async () => {
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  const imageBase64 = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Could not read that photo'));
+    reader.readAsDataURL(file);
+  });
+  const r = await teamApi('importPersonal', { workspaceId: workspaceId.value, imageBase64, mimeType: file.type || 'image/jpeg' });
   drafts.value = r.extracted || [];
   importId.value = r.importId;
 });
