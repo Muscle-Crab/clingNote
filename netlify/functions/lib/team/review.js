@@ -132,6 +132,21 @@ async function submitForReview(db, { workspaceId, botId, ticketId, leaseId, atte
   if (ticket.status !== 'in_progress') throw err(409, 'NOT_SUBMITTED', 'Review can be requested only after the author finishes and submits the ticket');
   const reviewer = await pickReviewer(db, workspaceId, botId, reviewerBotId);
   const round = (ticket.reviewRound || 0) + 1;
+  if (round > 3) {
+    await db.doc(P.ticket(workspaceId, ticketId)).set({
+      blocked: true, blockedReason: 'Review round limit reached', status: 'ready', updatedAt: new Date(nowMs),
+    }, { merge: true });
+    const wsOwner = ws.exists ? ws.data().ownerUid : null;
+    if (wsOwner) {
+      await db.doc(P.outbox(`${workspaceId}_${ticketId}_review_cap`)).set({
+        eventId: `${workspaceId}_${ticketId}_review_cap`, workspaceId, channel: 'urgent', type: 'needs.owner',
+        recipientUid: wsOwner, ticketId, botId, title: 'Review rounds exhausted',
+        body: `${ticket.key || ticketId} reached 3 review rounds`, status: 'pending',
+        createdAt: new Date(nowMs), updatedAt: new Date(nowMs),
+      });
+    }
+    throw err(409, 'REVIEW_ROUND_LIMIT', 'Review rounds are capped at 3');
+  }
   const headSha = await currentPrHead(db, workspaceId, ticket);
   const handoff = note || { done: 'Submitted for review', next: 'Review', blockers: '' };
   const outcome = await db.runTransaction(async (tx) => {

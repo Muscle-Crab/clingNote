@@ -50,6 +50,9 @@ async function ensureChannel(db, workspaceId, channelId, meta, nowMs) {
 async function postMessage(db, { workspaceId, channelId, author, text, attachments = [], ticketId = null, nowMs = Date.now() }) {
   await assertChannelAccess(db, workspaceId, channelId, author.id);
   await assertTicketChannelAccess(db, workspaceId, channelId, ticketId, author);
+  if (author && author.type === 'bot') {
+    await require('./usage').hitLimit(db, { workspaceId, botId: author.id, kind: 'message', nowMs });
+  }
   const body = clip(text, 4000);
   if (!body && !(attachments && attachments.length)) throw err(400, 'BAD_REQUEST', 'Message text or attachment required');
   const membersSnap = await db.collection(P.members(workspaceId)).get();

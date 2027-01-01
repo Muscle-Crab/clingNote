@@ -154,7 +154,7 @@ function assertBalancing({ bot, pools, statuses, members, ticket, nowMs, overrid
   let min = Infinity;
   poolsWithIdle.forEach((id) => {
     const pool = pools[id];
-    if (pool && pool.data.paused) return;
+    if (pool && (pool.data.paused || require('./usage').poolUnavailable(pool.data, nowMs))) return;
     const count = poolActiveCount({ id }, statuses, nowMs, null);
     if (count < min) min = count;
   });
@@ -285,6 +285,7 @@ function assertClaimTarget({ ticket, bot, depSnaps, pool, allowInProgress = fals
   if (!roleCardAllows(bot.roleCard, ticket)) throw err(403, 'NOT_ELIGIBLE', 'Ticket is outside this bot role card');
   if (!depsOk(ticket, depSnaps)) throw err(409, 'TICKET_BLOCKED', 'Ticket dependencies are not done');
   if (pool && pool.data && pool.data.paused) throw err(409, 'POOL_PAUSED', 'Account pool is paused');
+  if (pool && pool.data && require('./usage').poolUnavailable(pool.data, Date.now())) throw err(409, 'ACCOUNT_UNAVAILABLE', 'Account is out of usage');
 }
 
 function pickFromReady({ ticketId, ticketSnaps, readyDocs, botId, bot, depSnaps }) {
@@ -365,6 +366,7 @@ async function claimInternal(db, opts) {
 
     const poolEntry = pools[bundle.bot.accountId];
     if (poolEntry && poolEntry.data.paused) throw err(409, 'POOL_PAUSED', 'Account pool is paused');
+    if (poolEntry && require('./usage').poolUnavailable(poolEntry.data, nowMs)) throw err(409, 'ACCOUNT_UNAVAILABLE', 'Account is out of usage');
 
     const settings = settingsOf(bundle.ws);
     const reviewFull = (bundle.ws.reviewCount || 0) >= (bundle.ws.reviewWipLimit || settings.reviewWipLimit);

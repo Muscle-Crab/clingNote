@@ -22,6 +22,11 @@ async function enqueue(db, { workspaceId, botId, eventId, type, ticketId = null,
   };
   await ref.set(record);
   try {
+    await require('./usage').hitLimit(db, { workspaceId, botId, kind: 'wake', nowMs });
+  } catch (e) {
+    if (e.code === 'RATE_LIMIT') return record;
+  }
+  try {
     const wake = require('./wake');
     await wake.notifyInbox(db, { workspaceId, botId, event: record, nowMs });
   } catch (e) { /* wake stays best-effort after the inbox write */ }
