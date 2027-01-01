@@ -595,10 +595,12 @@ service cloud.firestore {
         allow write: if false;
       }
       match /tickets/{ticketId} {
-        allow read: if teamHumanMember(workspaceId) && teamTicketDataReadable(resource.data);
+        allow get: if teamHumanMember(workspaceId) && teamTicketDataReadable(resource.data);
+        allow list: if false;
         allow write: if false;
         match /handoffs/{handoffId} {
-          allow read: if teamTicketReadable(workspaceId, ticketId);
+          allow get: if teamTicketReadable(workspaceId, ticketId);
+          allow list: if false;
           allow write: if false;
         }
       }
@@ -611,26 +613,32 @@ service cloud.firestore {
         allow write: if false;
       }
       match /leases/{leaseId} {
-        allow read: if teamHumanMember(workspaceId) && teamLeaseReadable(workspaceId);
+        allow get: if teamHumanMember(workspaceId) && teamLeaseReadable(workspaceId);
+        allow list: if false;
         allow write: if false;
       }
       match /audit/{eventId} {
-        allow read: if teamHumanMember(workspaceId) && teamAuditReadable(workspaceId);
+        allow get: if teamHumanMember(workspaceId) && teamAuditReadable(workspaceId);
+        allow list: if false;
         allow write: if false;
       }
       match /prs/{prId} {
-        allow read: if teamHumanMember(workspaceId) && teamPrReadable(workspaceId);
+        allow get: if teamHumanMember(workspaceId) && teamPrReadable(workspaceId);
+        allow list: if false;
         allow write: if false;
       }
       match /imports/{importId} {
-        allow read: if teamHumanMember(workspaceId) && resource.data.uid == request.auth.uid;
+        allow get: if teamHumanMember(workspaceId) && resource.data.uid == request.auth.uid;
+        allow list: if false;
         allow write: if false;
       }
       match /channels/{channelId} {
-        allow read: if teamHumanMember(workspaceId) && teamChannelReadable(workspaceId, channelId);
+        allow get: if teamHumanMember(workspaceId) && teamChannelReadable(workspaceId, channelId);
+        allow list: if false;
         allow write: if false;
         match /messages/{messageId} {
-          allow read: if teamHumanMember(workspaceId) && teamChannelReadable(workspaceId, channelId);
+          allow get: if teamHumanMember(workspaceId) && teamChannelReadable(workspaceId, channelId);
+          allow list: if false;
           allow write: if false;
         }
       }
