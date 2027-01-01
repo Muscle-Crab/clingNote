@@ -220,7 +220,7 @@ async function nextStep() {
   }
   if (STEPS[step.value] === 'applock') {
     const auth0 = await clingLock.requestAuthorization();
-    if (auth0.status === 'approved') { const r = await clingLock.pickApps(); if (r.saved && (r.apps + r.categories + r.sites) > 0) { try { localStorage.setItem(LOCK_PREF, '1'); } catch (e) { /* ignore */ } a.appLock = 'on'; } else a.appLock = 'none'; }
+    if (auth0.status === 'approved') { try { const r = await clingLock.pickApps(); if (r.saved && (r.apps + r.categories + r.sites) > 0) { try { localStorage.setItem(LOCK_PREF, '1'); } catch (e) { /* ignore */ } a.appLock = 'on'; } else a.appLock = 'none'; } catch (e) { a.appLock = 'none'; } }
     else a.appLock = auth0.status || 'denied';
     if (a.appLock === 'on') await loadVault(); else return go(step.value + 2); // no apps chosen: no vault step
   }

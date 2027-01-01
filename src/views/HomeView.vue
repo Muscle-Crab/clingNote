@@ -3894,7 +3894,7 @@ const pickSessionApps = async () => {
   try { if (!lockAvailable()) return; const a0 = await clingLock.requestAuthorization(); if (a0.status !== 'approved') { ehStartError.value = 'Screen Time permission was not given.'; return; }
     const r = await clingLock.pickApps({ session: true }); if (r && r.saved) sessionAppsPick.value = sessionApps(r);
     else if (!sessionAppsPick.value) { const st = await clingLock.status(); sessionAppsPick.value = st.selectionCount > 0 ? { apps: st.selectionCount, categories: 0, sites: 0 } : null; }
-  } catch (e) { console.warn('session apps', e && e.message); }
+  } catch (e) { showNoteToast((e && e.message) || 'Could not update locked apps.', { error: true }); }
 };
 const confirmDayStart = async (hours, opts = {}) => {
   if (ehStarting) return;
@@ -4592,8 +4592,10 @@ const reloadSentReport = () => {
   catch (e) { keepVaultReport(sentReport(adoptedAt)); }
 };
 const nameVaultApps = async () => {
-  const r = await clingLock.pickNamedApps({ selection: true });
-  if (r && r.saved) syncVault();
+  try {
+    const r = await clingLock.pickNamedApps({ selection: true });
+    if (r && r.saved) syncVault();
+  } catch (e) { showNoteToast((e && e.message) || 'Could not update locked apps.', { error: true }); }
 };
 const saveVaultReportText = (text) => {
   const parsed = parseOwnerReport(text);
@@ -4888,7 +4890,7 @@ const startHardLock = async (o = {}) => {
     if (o.sessionBegin) await relockVaultForSession(); // before the shield: forget earlier buys and revoke their allowance
     if (o.sessionBegin && eh.lock.value && eh.lock.value.endMs > Date.now() + 60000) { const r = await clingLock.startLock(eh.lock.value.endMs, 'ClingNote lock-in', { sessionBegin: true }); if (r && r.monitor === 'ok') lockOn = eh.lock.value.endMs; }
     await syncAppLock(); if (hardLocked.value) setTimeout(() => coachStart('lock-on'), 1500);
-  } catch (e) { console.warn('hard lock', e && e.message); }
+  } catch (e) { showNoteToast((e && e.message) || 'Could not update locked apps.', { error: true }); }
 };
 // ---- Siri / Shortcuts / Action Button "Add task" queue ----
 // Native takeIntents() clears the App Group queue, so items are copied into a local buffer first and only removed once saved
@@ -5098,7 +5100,7 @@ const assistantExecutor = createAssistantExecutor({
     const sd = await getDoc(ref0); if (sd.exists()) applyStreakState(sd.data()); return { summary: offLine(list), days: list.length }; },
   appLock: async (action) => {
     if (!lockAvailable()) return { error: 'App lock needs the iPhone app (iOS 16+).' };
-    if (action === 'pick_apps') { const a0 = await clingLock.requestAuthorization(); if (a0.status !== 'approved') return { error: 'Screen Time permission was not given.' }; const r = await clingLock.pickApps(); if (r.saved) { try { localStorage.setItem(LOCK_PREF, '1'); } catch (e) { /* ignore */ } } syncAppLock(); return { saved: !!r.saved, apps: r.apps || 0 }; }
+    if (action === 'pick_apps') { const a0 = await clingLock.requestAuthorization(); if (a0.status !== 'approved') return { error: 'Screen Time permission was not given.' }; try { const r = await clingLock.pickApps(); if (r.saved) { try { localStorage.setItem(LOCK_PREF, '1'); } catch (e) { /* ignore */ } } syncAppLock(); return { saved: !!r.saved, apps: r.apps || 0 }; } catch (e) { const msg = (e && e.message) || 'Could not update locked apps.'; showNoteToast(msg, { error: true }); return { error: msg }; } }
     if (action === 'turn_off') { if (turnOffBlocked({ debt: eh.appLockDebt.value, now: Date.now(), live: liveDebtSession() })) return { error: TURN_OFF_BLOCKED_MSG, blocked: true }; try { localStorage.removeItem(LOCK_PREF); } catch (e) { /* ignore */ } await clingLock.stopLock(); return { summary: 'App lock off' }; }
     if (action === 'emergency_unlock') return emergencyUnlock();
     return { ...(await clingLock.status()), enabled: lockEnabled() };
