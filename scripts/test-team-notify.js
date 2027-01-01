@@ -14,6 +14,8 @@ assert.strictEqual(channelFor('review.result'), 'alert');
 assert.strictEqual(teamAppUrl({}), 'https://clingnote.netlify.app');
 assert.strictEqual(teamAppUrl({ TEAM_APP_URL: 'https://example.test/' }), 'https://example.test');
 assert.strictEqual(channelFor('urgent.unclaimed'), 'urgent');
+assert.strictEqual(channelFor('needs.owner'), 'urgent');
+assert.strictEqual(channelFor('ticket.next_up_busy'), 'urgent');
 assert.strictEqual(channelFor('lease.expired'), 'digest');
 const start = outboxRecord({
   eventId: 'e1', workspaceId: 'ws', type: 'ticket.started', recipientUid: 'u1',
