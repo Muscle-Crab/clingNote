@@ -9,6 +9,24 @@ const clip = (s, n) => String(s || '').trim().slice(0, n);
 function dmId(a, b) { return a < b ? `dm_${a}_${b}` : `dm_${b}_${a}`; }
 function ticketChannel(ticketId) { return `ticket_${ticketId}`; }
 
+async function dmParticipants(db, workspaceId, channelId) {
+  if (!String(channelId || '').startsWith('dm_')) return null;
+  const snap = await db.collection(P.members(workspaceId)).get();
+  const ids = snap.docs.map((d) => d.id);
+  for (let i = 0; i < ids.length; i += 1) {
+    for (let j = i + 1; j < ids.length; j += 1) {
+      if (dmId(ids[i], ids[j]) === channelId) return [ids[i], ids[j]];
+    }
+  }
+  return [];
+}
+
+async function assertChannelAccess(db, workspaceId, channelId, actorId) {
+  const parts = await dmParticipants(db, workspaceId, channelId);
+  if (!parts) return;
+  if (!parts.includes(actorId)) throw err(403, 'DM_FORBIDDEN', 'Only the two DM participants can use this channel');
+}
+
 function parseMentions(text, members) {
   const handles = new Set();
   String(text || '').replace(/@([A-Za-z0-9._-]+)/g, (_, name) => { handles.add(name.toLowerCase()); return _; });
@@ -19,13 +37,18 @@ function parseMentions(text, members) {
 async function ensureChannel(db, workspaceId, channelId, meta, nowMs) {
   const ref = db.doc(P.channel(workspaceId, channelId));
   const snap = await ref.get();
+  const participants = await dmParticipants(db, workspaceId, channelId);
   if (!snap.exists) {
-    await ref.set({ id: channelId, ...meta, createdAt: new Date(nowMs), updatedAt: new Date(nowMs) });
+    await ref.set({
+      id: channelId, ...meta, participants: participants || null,
+      createdAt: new Date(nowMs), updatedAt: new Date(nowMs),
+    });
   }
   return channelId;
 }
 
 async function postMessage(db, { workspaceId, channelId, author, text, attachments = [], ticketId = null, nowMs = Date.now() }) {
+  await assertChannelAccess(db, workspaceId, channelId, author.id);
   const body = clip(text, 4000);
   if (!body && !(attachments && attachments.length)) throw err(400, 'BAD_REQUEST', 'Message text or attachment required');
   const membersSnap = await db.collection(P.members(workspaceId)).get();
@@ -62,6 +85,7 @@ async function humanPost(db, { workspaceId, uid, name, channelId, text, attachme
   let id = channelId || 'general';
   if (toId) id = dmId(uid, toId);
   if (ticketId && !channelId) id = ticketChannel(ticketId);
+  await assertChannelAccess(db, workspaceId, id, uid);
   return postMessage(db, {
     workspaceId, channelId: id, ticketId, text, attachments, nowMs,
     author: { id: uid, type: 'human', name: name || member.displayName },
@@ -73,7 +97,8 @@ async function humanList(db, { workspaceId, uid, channelId, ticketId, toId }) {
   let id = channelId || 'general';
   if (toId) id = dmId(uid, toId);
   if (ticketId && !channelId) id = ticketChannel(ticketId);
+  await assertChannelAccess(db, workspaceId, id, uid);
   return { channelId: id, messages: await listMessages(db, { workspaceId, channelId: id }) };
 }
 
-module.exports = { dmId, ticketChannel, parseMentions, postMessage, listMessages, humanPost, humanList, ensureChannel };
+module.exports = { dmId, ticketChannel, parseMentions, postMessage, listMessages, humanPost, humanList, ensureChannel, assertChannelAccess, dmParticipants };
