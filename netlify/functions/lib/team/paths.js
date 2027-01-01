@@ -26,6 +26,8 @@ const pools = (w) => `${workspace(w)}/pools`;
 const pool = (w, accountId) => `${pools(w)}/${accountId}`;
 const leases = (w) => `${workspace(w)}/leases`;
 const lease = (w, leaseId) => `${leases(w)}/${leaseId}`;
+const auditCol = (w) => `${workspace(w)}/audit`;
+const audit = (w, id) => `${auditCol(w)}/${id}`;
 const userWorkspace = (uid, w) => `${COL.userWorkspaces}/${uid}/workspaces/${w}`;
 const leaseSecret = (leaseId) => `${COL.leaseSecrets}/${leaseId}`;
 const apiKey = (hash) => `${COL.apiKeys}/${hash}`;
@@ -38,5 +40,5 @@ const digest = (id) => `${COL.digests}/${id}`;
 module.exports = {
   COL, workspace, members, member, projects, project, tickets, ticket, handoffs,
   botStatusCol, botStatus, pools, pool, leases, lease, userWorkspace, leaseSecret,
-  apiKey, pairing, invite, idempotency, outbox, digest,
+  apiKey, pairing, invite, idempotency, outbox, digest, auditCol, audit,
 };

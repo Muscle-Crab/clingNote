@@ -535,7 +535,26 @@ async function sweepExpired(db, { workspaceId, nowMs = Date.now() }) {
   return results;
 }
 
+// Owner Stop: drop the live lease without a bot fencing token and return the ticket to Ready.
+async function forceRelease(db, { workspaceId, botId, nowMs = Date.now(), reason = 'stopped by owner' }) {
+  return db.runTransaction(async (tx) => {
+    const wsSnap = await tx.get(db.doc(P.workspace(workspaceId)));
+    const statusSnap = await tx.get(db.doc(P.botStatus(workspaceId, botId)));
+    if (!statusSnap.exists) throw err(404, 'BOT_NOT_FOUND', 'Bot status missing');
+    const status = statusSnap.data();
+    if (!status.activeTicketId) return { released: false };
+    const ticketSnap = await tx.get(db.doc(P.ticket(workspaceId, status.activeTicketId)));
+    const poolSnap = await tx.get(db.doc(P.pool(workspaceId, status.accountId)));
+    const pools = { [status.accountId]: { id: status.accountId, ref: poolSnap.ref, data: poolSnap.exists ? poolSnap.data() : { activeCount: 1, idleBotIds: [] } } };
+    releaseLeaseInTx(tx, db, {
+      workspaceId, botId, status, ticketSnap, pools, nowMs, reason,
+      markInterrupted: false, blockTicket: false, notifyOwner: true, ws: wsSnap.exists ? wsSnap.data() : null,
+    });
+    return { released: true, ticketId: status.activeTicketId };
+  });
+}
+
 module.exports = {
-  claimNext, claimTicket, assignTicket, heartbeat, releaseLease, expireLease, sweepExpired,
+  claimNext, claimTicket, assignTicket, heartbeat, releaseLease, expireLease, sweepExpired, forceRelease,
   assertLease, leaseExpired, payloadHash, PRIORITY_RANK,
 };

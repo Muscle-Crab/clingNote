@@ -411,4 +411,5 @@ export const DEFAULT_WORKSPACE_SETTINGS: WorkspaceSettings = {
   balanceByAccount: true,
 };
 
-export const PILOT_BOTS = ['General', 'Helper'] as const;
+export const PILOT_BOTS = ['Crabby'] as const;
+export const DEFAULT_PILOT_REPOSITORY = 'Muscle-Crab/clingNote';

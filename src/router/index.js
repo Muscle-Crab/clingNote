@@ -159,7 +159,16 @@ const routes = [
     component: () => import('../views/ManagerView.vue'),
     meta: { proFeature: 'friends', requiresAuth: true, bare: true }
   },
-  ...(process.env.NODE_ENV === 'development' ? [{ path: '/__mock/pals', component: () => import('../views/PalsMockView.vue'), meta: { bare: false } }] : []),
+  {
+    path: '/team',
+    name: 'team',
+    component: () => import('../views/TeamView.vue'),
+    meta: { requiresAuth: true }
+  },
+  ...(process.env.NODE_ENV === 'development' ? [
+    { path: '/__mock/pals', component: () => import('../views/PalsMockView.vue'), meta: { bare: false } },
+    { path: '/__mock/team', name: 'team-mock', component: () => import('../views/TeamView.vue'), meta: { bare: false } },
+  ] : []),
   {
     path: '/:pathMatch(.*)*',
     name: 'NotFoundComponent',
@@ -298,7 +307,9 @@ router.beforeEach(async (to, from, next) => {
   }
 
   if (requiresAuth && !currentUser) {
-    return next({ path: '/login', query: { redirect: to.fullPath } });
+    if (!(process.env.NODE_ENV === 'development' && (to.query.demo === '1' || to.path === '/__mock/team'))) {
+      return next({ path: '/login', query: { redirect: to.fullPath } });
+    }
   }
 
   next();

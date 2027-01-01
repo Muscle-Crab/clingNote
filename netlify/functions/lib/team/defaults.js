@@ -21,4 +21,18 @@ const DEFAULTS = {
 
 const PRIORITY_RANK = { urgent: 0, high: 1, normal: 2, low: 3 };
 
-module.exports = { DEFAULTS, PRIORITY_RANK };
+// Pilot defaults. Change TEAM_PILOT_REPO (or pass repository at bootstrap) when Dalton picks the repo.
+const PILOT = {
+  bots: ['Crabby'],
+  botId: 'bot_crabby',
+  botName: 'Crabby',
+  accountId: 'acct-grok-1',
+  repository: 'Muscle-Crab/clingNote',
+};
+
+const pilotRepository = (override) => {
+  const value = override || process.env.TEAM_PILOT_REPO || PILOT.repository;
+  return String(value || PILOT.repository);
+};
+
+module.exports = { DEFAULTS, PRIORITY_RANK, PILOT, pilotRepository };

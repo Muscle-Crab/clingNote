@@ -1,0 +1,287 @@
+// Human dashboard actions. Firebase Auth on the caller; Admin SDK writes.
+const crypto = require('crypto');
+const P = require('./paths');
+const model = require('./model');
+const claims = require('./claims');
+const tokens = require('./tokens');
+const { writeAudit } = require('./audit');
+const { loadHuman, listUserWorkspaces, requireWrite, requireAdmin } = require('./access');
+const { BOARD, assertMove } = require('./workflow');
+const { DEFAULTS, PILOT, pilotRepository } = require('./defaults');
+
+const err = (status, code, message) => Object.assign(new Error(message), { status, code });
+const clip = (s, n) => String(s || '').trim().slice(0, n);
+const id = () => crypto.randomBytes(8).toString('hex');
+
+const ownerEmails = () => String(process.env.TEAM_OWNER_EMAILS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+const ownerUids = () => String(process.env.TEAM_OWNER_UIDS || '').split(',').map((s) => s.trim()).filter(Boolean);
+
+async function anyWorkspaceExists(db) {
+  const snap = await db.collection(P.COL.workspaces).limit(1).get();
+  return !snap.empty;
+}
+
+async function canBootstrap(db, { uid, email }) {
+  if (ownerUids().includes(uid)) return true;
+  if (email && ownerEmails().includes(String(email).toLowerCase())) return true;
+  if (!ownerUids().length && !ownerEmails().length) return !(await anyWorkspaceExists(db));
+  return false;
+}
+
+async function session(db, { uid, email, name }) {
+  const workspaces = await listUserWorkspaces(db, uid);
+  return {
+    uid, email: email || null, name: name || null,
+    workspaces,
+    canBootstrap: workspaces.length ? false : await canBootstrap(db, { uid, email }),
+  };
+}
+
+async function bootstrap(db, { uid, email, name, repository = null, nowMs = Date.now() }) {
+  const existing = await listUserWorkspaces(db, uid);
+  if (existing.length) return { workspaceId: existing[0].id, created: false };
+  if (!(await canBootstrap(db, { uid, email }))) throw err(403, 'BOOTSTRAP_DENIED', 'Team setup is limited to the owner');
+  const workspaceId = `ws_${id()}`;
+  const repo = pilotRepository(repository);
+  await model.createWorkspace(db, { workspaceId, name: 'Team', ownerUid: uid, ownerName: name || 'Owner', nowMs, repository: repo });
+  await model.createProject(db, { workspaceId, projectId: 'cn', key: 'CN', name: 'ClingNote', repository: repo, nowMs });
+  await model.addBotMember(db, { workspaceId, botId: PILOT.botId, ownerUid: uid, displayName: PILOT.botName, accountId: PILOT.accountId, role: 'worker', isLead: true, nowMs });
+  await db.doc(P.member(workspaceId, PILOT.botId)).set({ icon: '🦀', verifiedName: PILOT.botName }, { merge: true });
+  await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || uid, action: 'workspace.bootstrap', nowMs });
+  return { workspaceId, created: true, repository: repo, pilotBot: PILOT.botName };
+}
+
+async function setPilotRepo(db, { workspaceId, uid, name, repository, nowMs = Date.now() }) {
+  const member = await loadHuman(db, workspaceId, uid);
+  requireAdmin(member);
+  const repo = clip(repository, 120);
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw err(400, 'BAD_REQUEST', 'repository must look like owner/name');
+  const wsRef = db.doc(P.workspace(workspaceId));
+  const ws = await wsRef.get();
+  if (!ws.exists) throw err(404, 'NOT_FOUND', 'Workspace not found');
+  await wsRef.set({ pilot: { ...(ws.data().pilot || {}), bots: [...PILOT.bots], repository: repo }, updatedAt: new Date(nowMs) }, { merge: true });
+  await db.doc(P.project(workspaceId, 'cn')).set({ repositories: [repo], updatedAt: new Date(nowMs) }, { merge: true });
+  await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: 'pilot.repo', detail: { repository: repo }, nowMs });
+  return { ok: true, repository: repo };
+}
+
+async function board(db, { workspaceId, uid }) {
+  const member = await loadHuman(db, workspaceId, uid);
+  const [ws, members, tickets, bots, pools] = await Promise.all([
+    db.doc(P.workspace(workspaceId)).get(),
+    db.collection(P.members(workspaceId)).get(),
+    db.collection(P.tickets(workspaceId)).get(),
+    db.collection(P.botStatusCol(workspaceId)).get(),
+    db.collection(P.pools(workspaceId)).get(),
+  ]);
+  if (!ws.exists) throw err(404, 'NOT_FOUND', 'Workspace not found');
+  const ticketRows = tickets.docs.map((d) => ({ id: d.id, ...d.data() }))
+    .filter((t) => !(t.labels || []).includes('personal'));
+  return {
+    workspace: { id: ws.id, ...ws.data() },
+    me: member,
+    members: members.docs.map((d) => ({ id: d.id, ...d.data() })),
+    tickets: ticketRows,
+    bots: bots.docs.map((d) => ({ id: d.id, ...d.data() })),
+    pools: pools.docs.map((d) => ({ id: d.id, ...d.data() })),
+    columns: BOARD,
+  };
+}
+
+async function createTicket(db, { workspaceId, uid, name, fields, nowMs = Date.now() }) {
+  const member = await loadHuman(db, workspaceId, uid);
+  requireWrite(member);
+  const title = clip(fields.title, 140);
+  if (!title) throw err(400, 'BAD_REQUEST', 'Title required');
+  const ticketId = `t_${id()}`;
+  const ticket = await model.createTicket(db, {
+    workspaceId, ticketId, projectId: fields.projectId || 'cn', nowMs,
+    fields: {
+      ...fields, title, reporterId: uid,
+      status: fields.status === 'backlog' ? 'backlog' : (fields.status || 'ready'),
+      acceptanceCriteria: Array.isArray(fields.acceptanceCriteria) ? fields.acceptanceCriteria.map((x) => clip(x, 200)).filter(Boolean).slice(0, 20) : [],
+    },
+  });
+  await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: 'ticket.create', ticketId, nowMs });
+  return { ticketId, ticket };
+}
+
+async function updateTicket(db, { workspaceId, uid, name, ticketId, patch, nowMs = Date.now() }) {
+  const member = await loadHuman(db, workspaceId, uid);
+  requireWrite(member);
+  const ref = db.doc(P.ticket(workspaceId, ticketId));
+  const snap = await ref.get();
+  if (!snap.exists) throw err(404, 'NOT_FOUND', 'Ticket not found');
+  const allowed = ['title', 'goal', 'acceptanceCriteria', 'outOfScope', 'stopIf', 'priority', 'repo', 'blockedByIds', 'childIds', 'parentId', 'important', 'rank', 'preferredBotId', 'proofRequired', 'labels'];
+  const next = { updatedAt: new Date(nowMs), version: (snap.data().version || 1) + 1 };
+  allowed.forEach((k) => { if (Object.prototype.hasOwnProperty.call(patch, k)) next[k] = patch[k]; });
+  if (next.title) next.title = clip(next.title, 140);
+  if (patch.requirementsBump) next.requirementsVersion = (snap.data().requirementsVersion || 1) + 1;
+  await ref.set(next, { merge: true });
+  await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: 'ticket.update', ticketId, nowMs });
+  return { ok: true };
+}
+
+async function moveTicket(db, { workspaceId, uid, name, ticketId, status, nowMs = Date.now() }) {
+  const member = await loadHuman(db, workspaceId, uid);
+  requireWrite(member);
+  const wsRef = db.doc(P.workspace(workspaceId));
+  const ticketRef = db.doc(P.ticket(workspaceId, ticketId));
+  await db.runTransaction(async (tx) => {
+    const [wsSnap, ticketSnap] = await Promise.all([tx.get(wsRef), tx.get(ticketRef)]);
+    if (!ticketSnap.exists) throw err(404, 'NOT_FOUND', 'Ticket not found');
+    const ticket = ticketSnap.data();
+    const from = ticket.status;
+    assertMove(from, status);
+    if (status === 'in_progress') throw err(409, 'CLAIM_REQUIRED', 'In progress starts when a bot claims the ticket');
+    const ws = wsSnap.data() || {};
+    let reviewCount = ws.reviewCount || 0;
+    if (status === 'in_review' && from !== 'in_review') {
+      const cap = ws.reviewWipLimit || DEFAULTS.reviewWipLimit;
+      if (reviewCount >= cap) throw err(409, 'REVIEW_WIP_LIMIT', 'Review queue is full');
+      reviewCount += 1;
+    }
+    if (from === 'in_review' && status !== 'in_review') reviewCount = Math.max(0, reviewCount - 1);
+    tx.set(ticketRef, {
+      status, changesRequested: status === 'ready' && from === 'in_review',
+      updatedAt: new Date(nowMs), version: (ticket.version || 1) + 1,
+    }, { merge: true });
+    tx.set(wsRef, { reviewCount, updatedAt: new Date(nowMs) }, { merge: true });
+  });
+  await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: 'ticket.move', ticketId, detail: { status }, nowMs });
+  return { ok: true, status };
+}
+
+async function setBlocked(db, { workspaceId, uid, name, ticketId, blocked, reason, nowMs = Date.now() }) {
+  const member = await loadHuman(db, workspaceId, uid);
+  requireWrite(member);
+  const ref = db.doc(P.ticket(workspaceId, ticketId));
+  const snap = await ref.get();
+  if (!snap.exists) throw err(404, 'NOT_FOUND', 'Ticket not found');
+  await ref.set({
+    blocked: !!blocked, blockedReason: blocked ? clip(reason, 240) || 'Blocked' : null,
+    updatedAt: new Date(nowMs), version: (snap.data().version || 1) + 1,
+  }, { merge: true });
+  await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: blocked ? 'ticket.block' : 'ticket.unblock', ticketId, nowMs });
+  return { ok: true };
+}
+
+async function assignTicket(db, { workspaceId, uid, name, ticketId, botId, nowMs = Date.now() }) {
+  const member = await loadHuman(db, workspaceId, uid);
+  requireAdmin(member);
+  const result = await claims.assignTicket(db, {
+    workspaceId, botId, ticketId, assignedBy: uid, balanceOverride: true,
+    idempotencyKey: `assign-${ticketId}-${botId}-${nowMs}`, nowMs,
+  });
+  await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: 'ticket.assign', ticketId, detail: { botId }, nowMs });
+  return result;
+}
+
+async function approveTicket(db, { workspaceId, uid, name, ticketId, nowMs = Date.now() }) {
+  const member = await loadHuman(db, workspaceId, uid);
+  requireAdmin(member);
+  return moveTicket(db, { workspaceId, uid, name, ticketId, status: 'done', nowMs });
+}
+
+async function requestChanges(db, { workspaceId, uid, name, ticketId, nowMs = Date.now() }) {
+  const member = await loadHuman(db, workspaceId, uid);
+  requireAdmin(member);
+  return moveTicket(db, { workspaceId, uid, name, ticketId, status: 'ready', nowMs });
+}
+
+async function registerBot(db, { workspaceId, uid, name, bot, nowMs = Date.now() }) {
+  const member = await loadHuman(db, workspaceId, uid);
+  requireAdmin(member);
+  const displayName = clip(bot.displayName, 40);
+  if (!displayName) throw err(400, 'BAD_REQUEST', 'Bot name required');
+  const botId = bot.botId || `bot_${displayName.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 24)}_${id().slice(0, 4)}`;
+  await model.addBotMember(db, {
+    workspaceId, botId, ownerUid: uid, displayName, accountId: bot.accountId || 'acct-grok-1',
+    role: bot.role === 'reviewer' || bot.role === 'viewer' ? bot.role : 'worker', nowMs,
+  });
+  await db.doc(P.member(workspaceId, botId)).set({
+    icon: clip(bot.icon, 8) || '🤖', verifiedName: displayName, githubRepos: Array.isArray(bot.githubRepos) ? bot.githubRepos.slice(0, 10) : [],
+  }, { merge: true });
+  await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: 'bot.register', detail: { botId, displayName }, nowMs });
+  return { botId };
+}
+
+async function issueKey(db, { workspaceId, uid, botId, nowMs = Date.now() }) {
+  const member = await loadHuman(db, workspaceId, uid);
+  requireAdmin(member);
+  const bot = await db.doc(P.member(workspaceId, botId)).get();
+  if (!bot.exists || bot.data().type !== 'bot') throw err(404, 'BOT_NOT_FOUND', 'Bot not found');
+  const issued = await tokens.issueApiKey(db, {
+    workspaceId, botId, ownerUid: uid, createdByUid: uid, nowMs,
+    scopes: bot.data().scopesCeiling && bot.data().scopesCeiling.length ? bot.data().scopesCeiling : [
+      'workspace:read', 'tickets:read', 'tickets:write', 'tickets:claim', 'prs:read', 'prs:write',
+      'reviews:write', 'messages:read', 'messages:write', 'attachments:write', 'events:read',
+    ],
+  });
+  await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: member.displayName, action: 'bot.issue_key', detail: { botId, prefix: issued.prefix }, nowMs });
+  return { token: issued.token, prefix: issued.prefix, expiresAt: issued.expiresAt };
+}
+
+async function revokeKeys(db, { workspaceId, uid, botId, nowMs = Date.now() }) {
+  const member = await loadHuman(db, workspaceId, uid);
+  requireAdmin(member);
+  const snap = await db.collection(P.COL.apiKeys).where('botId', '==', botId).get();
+  let n = 0;
+  for (const d of snap.docs) {
+    if (d.data().workspaceId !== workspaceId) continue;
+    await d.ref.set({ revoked: true, revokedAt: new Date(nowMs) }, { merge: true });
+    n += 1;
+  }
+  await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: member.displayName, action: 'bot.revoke_keys', detail: { botId }, nowMs });
+  return { revoked: n };
+}
+
+async function setBotPaused(db, { workspaceId, uid, name, botId, paused, nowMs = Date.now() }) {
+  const member = await loadHuman(db, workspaceId, uid);
+  requireAdmin(member);
+  const statusRef = db.doc(P.botStatus(workspaceId, botId));
+  const snap = await statusRef.get();
+  if (!snap.exists) throw err(404, 'BOT_NOT_FOUND', 'Bot not found');
+  await statusRef.set({
+    paused: !!paused, state: paused ? 'paused' : (snap.data().activeTicketId ? 'working' : 'idle'),
+    updatedAt: new Date(nowMs), version: (snap.data().version || 1) + 1,
+  }, { merge: true });
+  await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: paused ? 'bot.pause' : 'bot.play', detail: { botId }, nowMs });
+  return { ok: true, paused: !!paused };
+}
+
+async function stopBot(db, { workspaceId, uid, name, botId, nowMs = Date.now() }) {
+  const member = await loadHuman(db, workspaceId, uid);
+  requireAdmin(member);
+  await setBotPaused(db, { workspaceId, uid, name, botId, paused: true, nowMs });
+  const released = await claims.forceRelease(db, { workspaceId, botId, nowMs, reason: 'stopped by owner' });
+  await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: 'bot.stop', detail: { botId, released }, nowMs });
+  return { ok: true, ...released };
+}
+
+async function ticketDetail(db, { workspaceId, uid, ticketId }) {
+  await loadHuman(db, workspaceId, uid);
+  const snap = await db.doc(P.ticket(workspaceId, ticketId)).get();
+  if (!snap.exists) throw err(404, 'NOT_FOUND', 'Ticket not found');
+  const handoffs = await db.collection(P.handoffs(workspaceId, ticketId)).get();
+  return {
+    ticket: { id: snap.id, ...snap.data() },
+    handoffs: handoffs.docs.map((d) => ({ id: d.id, ...d.data() })),
+  };
+}
+
+const ACTIONS = {
+  session, bootstrap, setPilotRepo, board, createTicket, updateTicket, moveTicket, setBlocked,
+  assignTicket, approveTicket, requestChanges, registerBot, issueKey, revokeKeys,
+  setBotPaused, stopBot, ticketDetail,
+};
+
+async function dispatch(db, authUser, body, nowMs = Date.now()) {
+  const action = body && body.action;
+  if (!ACTIONS[action]) throw err(400, 'BAD_ACTION', 'Unknown action');
+  const ctx = { uid: authUser.uid, email: authUser.email, name: authUser.name, nowMs, ...body };
+  if (action !== 'session' && action !== 'bootstrap' && !ctx.workspaceId) throw err(400, 'BAD_REQUEST', 'workspaceId required');
+  return ACTIONS[action](db, ctx);
+}
+
+module.exports = { dispatch, session, bootstrap, canBootstrap, ACTIONS };

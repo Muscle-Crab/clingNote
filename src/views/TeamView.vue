@@ -1,0 +1,227 @@
+<template>
+  <div class="tm" data-test="team-page">
+    <p v-if="error" class="tm-err" data-test="team-error">{{ error }}</p>
+    <div v-if="!workspaceId && !demo" class="tm-start">
+      <p class="tm-muted">Team is hidden until this account belongs to a workspace.</p>
+      <button v-if="canBootstrap" type="button" class="tm-btn" data-test="team-bootstrap" :disabled="busy" @click="bootstrap">Start Team</button>
+    </div>
+    <template v-else>
+      <div class="tm-bots" data-test="team-bots">
+        <div v-for="bot in botRows" :key="bot.id" class="tm-bot">
+          <span class="tm-bot-ico" aria-hidden="true">{{ bot.icon }}</span>
+          <span class="tm-bot-name">{{ bot.name }}</span>
+          <span class="tm-bot-state">{{ bot.stateLabel }}</span>
+          <span class="tm-bot-acts">
+            <button type="button" class="tm-mini" :data-test="'bot-play-' + bot.id" :disabled="busy || demo" @click="play(bot.id)">Play</button>
+            <button type="button" class="tm-mini" :data-test="'bot-pause-' + bot.id" :disabled="busy || demo" @click="pause(bot.id)">Pause</button>
+            <button type="button" class="tm-mini" :data-test="'bot-stop-' + bot.id" :disabled="busy || demo" @click="stop(bot.id)">Stop</button>
+          </span>
+        </div>
+      </div>
+      <div class="tm-tools">
+        <button type="button" class="tm-btn" data-test="team-new" :disabled="busy" @click="creating = true">New ticket</button>
+        <label class="tm-filter">Filter
+          <select v-model="filter" data-test="team-filter">
+            <option value="all">All</option>
+            <option value="important">Important</option>
+            <option value="blocked">Blocked</option>
+            <option value="mine">Assigned</option>
+          </select>
+        </label>
+        <label class="tm-filter tm-filter--repo">Repo
+          <input v-model="pilotRepo" data-test="team-repo" maxlength="120" />
+          <button type="button" class="tm-mini" data-test="team-repo-save" :disabled="busy || demo" @click="saveRepo">Save</button>
+        </label>
+      </div>
+      <div class="tm-board" data-test="team-board">
+        <section v-for="col in columns" :key="col.id" class="tm-col" :data-test="'team-col-' + col.id">
+          <h2>{{ col.label }} <small>{{ ticketsIn(col.id).length }}</small></h2>
+          <button v-for="t in ticketsIn(col.id)" :key="t.id" type="button" class="tm-card" :data-test="'ticket-' + t.id" @click="open(t)">
+            <span class="tm-card-key">{{ t.key }}</span>
+            <span class="tm-card-title">{{ t.title }}</span>
+            <span class="tm-card-meta">
+              <em v-if="t.important">Important</em>
+              <em v-if="t.blocked">Blocked</em>
+              <em>{{ t.priority }}</em>
+              <span v-if="botName(t.assigneeBotId)">{{ botName(t.assigneeBotId) }}</span>
+            </span>
+          </button>
+        </section>
+      </div>
+    </template>
+
+    <div v-if="creating" class="tm-sheet" data-test="team-create" @click.self="creating = false">
+      <form class="tm-panel" @submit.prevent="create">
+        <h2>New ticket</h2>
+        <label>Title <input v-model="form.title" required maxlength="140" data-test="team-new-title" /></label>
+        <label>Goal <textarea v-model="form.goal" rows="2" /></label>
+        <label>Acceptance <textarea v-model="form.acceptance" rows="2" placeholder="One item per line" /></label>
+        <label>Out of scope <input v-model="form.outOfScope" /></label>
+        <label>Stop if <input v-model="form.stopIf" /></label>
+        <label>Priority
+          <select v-model="form.priority"><option>urgent</option><option>high</option><option selected>normal</option><option>low</option></select>
+        </label>
+        <label class="tm-check"><input v-model="form.important" type="checkbox" /> Important</label>
+        <label>Repo <input v-model="form.repo" /></label>
+        <div class="tm-row">
+          <button type="button" class="tm-mini" @click="creating = false">Cancel</button>
+          <button type="submit" class="tm-btn" data-test="team-new-save" :disabled="busy || demo">Save</button>
+        </div>
+      </form>
+    </div>
+
+    <div v-if="selected" class="tm-sheet" data-test="team-detail" @click.self="selected = null">
+      <div class="tm-panel">
+        <p class="tm-card-key">{{ selected.key }}</p>
+        <h2>{{ selected.title }}</h2>
+        <p class="tm-muted">Goal</p>
+        <p>{{ selected.goal }}</p>
+        <p v-if="selected.blocked" class="tm-flag">Blocked{{ selected.blockedReason ? ': ' + selected.blockedReason : '' }}</p>
+        <p class="tm-muted">Acceptance</p>
+        <ul><li v-for="(c, i) in selected.acceptanceCriteria || []" :key="i">{{ c }}</li></ul>
+        <p class="tm-muted">Out of scope: {{ selected.outOfScope || '—' }}</p>
+        <p class="tm-muted">Stop if: {{ selected.stopIf || '—' }}</p>
+        <p class="tm-muted">Repo: {{ selected.repo || '—' }} · {{ botName(selected.assigneeBotId) || 'Unassigned' }}</p>
+        <div class="tm-row">
+          <button type="button" class="tm-mini" data-test="ticket-ready" :disabled="busy || demo" @click="move('ready')">Ready</button>
+          <button type="button" class="tm-mini" data-test="ticket-block" :disabled="busy || demo" @click="toggleBlock">{{ selected.blocked ? 'Unblock' : 'Block' }}</button>
+        </div>
+        <div v-if="selected.status === 'in_review'" class="tm-row" data-test="team-approvals">
+          <button type="button" class="tm-btn" data-test="ticket-approve" :disabled="busy || demo" @click="approve">Approve</button>
+          <button type="button" class="tm-mini" data-test="ticket-changes" :disabled="busy || demo" @click="changes">Request changes</button>
+        </div>
+        <button type="button" class="tm-mini" @click="selected = null">Close</button>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { computed, onMounted, reactive, ref } from 'vue';
+import { useRoute } from 'vue-router';
+import { teamApi } from '@/composables/useTeam';
+import { TEAM_DEMO } from '@/utils/teamDemo';
+
+const route = useRoute();
+const demo = computed(() => route.query.demo === '1' || route.path === '/__mock/team');
+const busy = ref(false);
+const error = ref('');
+const workspaceId = ref('');
+const canBootstrap = ref(false);
+const board = ref({ tickets: [], members: [], bots: [], workspace: null, me: null });
+const filter = ref('all');
+const creating = ref(false);
+const selected = ref(null);
+const form = reactive({ title: '', goal: '', acceptance: '', outOfScope: '', stopIf: '', priority: 'normal', important: false, repo: 'Muscle-Crab/clingNote' });
+const pilotRepo = ref('Muscle-Crab/clingNote');
+const columns = [
+  { id: 'backlog', label: 'Backlog' },
+  { id: 'ready', label: 'Ready' },
+  { id: 'in_progress', label: 'In progress' },
+  { id: 'in_review', label: 'In review' },
+  { id: 'done', label: 'Done' },
+];
+
+const botRows = computed(() => (board.value.members || []).filter((m) => m.type === 'bot').map((m) => {
+  const st = (board.value.bots || []).find((b) => b.id === m.id) || {};
+  const stateLabel = st.paused ? 'Paused' : (st.state || 'idle');
+  return { id: m.id, name: m.verifiedName || m.displayName, icon: m.icon || '🤖', stateLabel };
+}));
+const botName = (id) => {
+  const m = (board.value.members || []).find((x) => x.id === id);
+  return m ? (m.verifiedName || m.displayName) : '';
+};
+const ticketsIn = (status) => (board.value.tickets || []).filter((t) => {
+  if (t.status !== status) return false;
+  if (filter.value === 'important') return !!t.important;
+  if (filter.value === 'blocked') return !!t.blocked;
+  if (filter.value === 'mine') return !!t.assigneeBotId;
+  return true;
+}).sort((a, b) => (a.rank || 0) - (b.rank || 0));
+
+const applyBoard = (data) => {
+  board.value = data;
+  workspaceId.value = data.workspace && data.workspace.id;
+  pilotRepo.value = (data.workspace && data.workspace.pilot && data.workspace.pilot.repository) || 'Muscle-Crab/clingNote';
+};
+const load = async () => {
+  error.value = '';
+  if (demo.value) { applyBoard(TEAM_DEMO); return; }
+  busy.value = true;
+  try {
+    const s = await teamApi('session');
+    canBootstrap.value = !!s.canBootstrap;
+    const ws = (s.workspaces || [])[0];
+    if (!ws) { workspaceId.value = ''; return; }
+    applyBoard(await teamApi('board', { workspaceId: ws.id || ws.workspaceId }));
+  } catch (e) { error.value = e.message; }
+  finally { busy.value = false; }
+};
+const run = async (fn) => { busy.value = true; error.value = ''; try { await fn(); await load(); } catch (e) { error.value = e.message; } finally { busy.value = false; } };
+const bootstrap = () => run(async () => { const r = await teamApi('bootstrap'); workspaceId.value = r.workspaceId; });
+const saveRepo = () => run(() => teamApi('setPilotRepo', { workspaceId: workspaceId.value, repository: pilotRepo.value }));
+const play = (botId) => run(() => teamApi('setBotPaused', { workspaceId: workspaceId.value, botId, paused: false }));
+const pause = (botId) => run(() => teamApi('setBotPaused', { workspaceId: workspaceId.value, botId, paused: true }));
+const stop = (botId) => run(() => teamApi('stopBot', { workspaceId: workspaceId.value, botId }));
+const open = async (t) => {
+  selected.value = t;
+  if (demo.value) return;
+  try { const d = await teamApi('ticketDetail', { workspaceId: workspaceId.value, ticketId: t.id }); selected.value = d.ticket; } catch (e) { error.value = e.message; }
+};
+const create = () => run(async () => {
+  await teamApi('createTicket', { workspaceId: workspaceId.value, fields: {
+    title: form.title, goal: form.goal, outOfScope: form.outOfScope, stopIf: form.stopIf, priority: form.priority,
+    important: form.important, repo: form.repo, status: 'backlog',
+    acceptanceCriteria: form.acceptance.split('\n').map((s) => s.trim()).filter(Boolean),
+  } });
+  creating.value = false;
+  form.title = ''; form.goal = ''; form.acceptance = '';
+});
+const move = (status) => run(async () => { await teamApi('moveTicket', { workspaceId: workspaceId.value, ticketId: selected.value.id, status }); selected.value = null; });
+const toggleBlock = () => run(async () => { await teamApi('setBlocked', { workspaceId: workspaceId.value, ticketId: selected.value.id, blocked: !selected.value.blocked, reason: 'Blocked from dashboard' }); selected.value = null; });
+const approve = () => run(async () => { await teamApi('approveTicket', { workspaceId: workspaceId.value, ticketId: selected.value.id }); selected.value = null; });
+const changes = () => run(async () => { await teamApi('requestChanges', { workspaceId: workspaceId.value, ticketId: selected.value.id }); selected.value = null; });
+
+onMounted(load);
+</script>
+
+<style scoped>
+.tm { max-width: 1100px; margin: 0 auto; padding: 8px 12px 24px; color: #E6E9EF; font-family: Inter, ui-sans-serif, system-ui, sans-serif; }
+.tm-err { color: #F87171; font-size: 13px; }
+.tm-muted { color: #8791A5; font-size: 13px; }
+.tm-start { padding: 12px 0; }
+.tm-bots { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+.tm-bot { display: flex; align-items: center; gap: 8px; min-height: 40px; }
+.tm-bot-ico { width: 28px; text-align: center; }
+.tm-bot-name { font-weight: 700; font-size: 14px; }
+.tm-bot-state { color: #8791A5; font-size: 12px; flex: 1; }
+.tm-bot-acts { display: flex; gap: 4px; }
+.tm-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.tm-filter { font-size: 12px; color: #8791A5; display: flex; align-items: center; gap: 6px; }
+.tm-filter select, .tm-filter input, .tm-panel input, .tm-panel textarea, .tm-panel select { background: #0C1630; color: #E6E9EF; border: 1px solid #1A2846; border-radius: 8px; min-height: 36px; padding: 6px 8px; }
+.tm-filter--repo { width: 100%; }
+.tm-filter--repo input { flex: 1; min-width: 0; width: auto; }
+.tm-board { display: flex; gap: 10px; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 8px; -webkit-overflow-scrolling: touch; }
+.tm-col { flex: 0 0 min(78vw, 260px); scroll-snap-align: start; background: #0A1226; border: 1px solid #16223F; border-radius: 12px; padding: 8px; min-height: 220px; }
+.tm-col h2 { margin: 0 0 8px; font-size: 13px; font-weight: 700; display: flex; justify-content: space-between; }
+.tm-col small { color: #8791A5; font-weight: 600; }
+.tm-card { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: 100%; text-align: left; background: #101A33; border: 1px solid #1A2846; border-radius: 10px; padding: 8px; margin-bottom: 8px; color: inherit; }
+.tm-card-key { font-size: 11px; color: #8FA8FF; font-weight: 700; }
+.tm-card-title { font-size: 14px; font-weight: 600; }
+.tm-card-meta { display: flex; flex-wrap: wrap; gap: 6px; font-size: 11px; color: #A9B4CC; }
+.tm-card-meta em { font-style: normal; background: #19224A; border-radius: 999px; padding: 1px 6px; }
+.tm-btn, .tm-mini { border: 0; border-radius: 8px; min-height: 36px; padding: 0 10px; font-weight: 700; cursor: pointer; }
+.tm-btn { background: #3D6FD8; color: #fff; }
+.tm-mini { background: #19224A; color: #E6E9EF; }
+.tm-sheet { position: fixed; inset: 0; background: rgba(4,8,18,.55); z-index: 95; display: flex; align-items: flex-end; justify-content: center; }
+.tm-panel { width: min(520px, 100%); max-height: 86vh; overflow: auto; background: #0A1226; border-radius: 16px 16px 0 0; padding: 16px; display: flex; flex-direction: column; gap: 8px; }
+.tm-panel label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #A9B4CC; }
+.tm-check { flex-direction: row !important; align-items: center; }
+.tm-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.tm-flag { color: #FBBF24; font-size: 13px; }
+@media (min-width: 900px) {
+  .tm-col { flex-basis: 200px; }
+  .tm-sheet { align-items: center; }
+  .tm-panel { border-radius: 16px; }
+}
+</style>

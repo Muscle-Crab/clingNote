@@ -32,6 +32,7 @@ const buildDeletionPlan = (uid, now = new Date()) => {
   steps.push({ kind: 'postMedia', uid });       // community uploads attached to the user's own posts (older names carry no uid)
   FIELD_COLLECTIONS.forEach(([c, f]) => steps.push({ kind: 'where', collection: c, field: f, value: uid }));
   STORAGE_PREFIXES(uid).forEach((p) => steps.push({ kind: 'storagePrefix', prefix: p }));
+  steps.push({ kind: 'teamRecords', uid }); // Team membership, owned bots, hashed keys
   return steps;
 };
 
@@ -89,6 +90,7 @@ const makeAdminIo = (admin, bucketName) => {
     },
     storagePrefix: (prefix) => deletePrefix(admin, bucketName, prefix),
     readUser: async (uid) => { const s = await db.doc(`users/${uid}`).get(); return s.exists ? s.data() : null; },
+    teamRecords: (uid) => require('./team/deletion').deleteTeamRecords(db, uid),
   };
 };
 
@@ -103,6 +105,7 @@ const runPlan = async (steps, io) => {
       else if (s.kind === 'storagePrefix') await io.storagePrefix(s.prefix);
       else if (s.kind === 'scrubComments') await io.scrubComments(s.uid);
       else if (s.kind === 'postMedia') await io.postMedia(s.uid);
+      else if (s.kind === 'teamRecords') await io.teamRecords(s.uid);
     } catch (e) {
       // a missing storage object / empty prefix is not a failure
       if (s.kind === 'storagePrefix' && (e.code === 404 || /not found/i.test(e.message || ''))) continue;
