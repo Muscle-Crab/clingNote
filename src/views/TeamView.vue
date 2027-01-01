@@ -49,8 +49,8 @@
             <option value="work">Work</option>
           </select>
         </label>
-        <label class="tm-filter tm-filter--repo">Repo
-          <input v-model="pilotRepo" data-test="team-repo" maxlength="120" />
+        <label v-if="isOwner" class="tm-filter tm-filter--repo">Default repo
+          <input v-model="pilotRepo" data-test="team-repo" maxlength="240" placeholder="Optional" />
           <button type="button" class="tm-mini" data-test="team-repo-save" :disabled="busy || demo" @click="saveRepo">Save</button>
         </label>
         <label v-if="board.me && board.me.role === 'owner'" class="tm-filter">
@@ -100,7 +100,8 @@
           <select v-model="form.category" data-test="team-new-category"><option value="work">Work</option><option value="personal">Personal</option></select>
         </label>
         <label>Notes <input v-model="form.notes" maxlength="2000" data-test="team-new-notes" placeholder="Optional notes" /></label>
-        <label>Repo <input v-model="form.repo" placeholder="Optional" /></label>
+        <label>Project <input v-model="form.project" data-test="team-new-project" maxlength="80" placeholder="Optional" /></label>
+        <label>Link <input v-model="form.projectLink" data-test="team-new-link" maxlength="500" placeholder="Optional https repo, doc, or App Store URL" /></label>
         <div class="tm-row">
           <button type="button" class="tm-mini" @click="creating = false">Cancel</button>
           <button type="submit" class="tm-btn" data-test="team-new-save" :disabled="busy || demo">Save</button>
@@ -122,7 +123,10 @@
         <ul><li v-for="(c, i) in selected.acceptanceCriteria || []" :key="i">{{ c }}</li></ul>
         <p class="tm-muted">Out of scope: {{ selected.outOfScope || '—' }}</p>
         <p class="tm-muted">Stop if: {{ selected.stopIf || '—' }}</p>
-        <p class="tm-muted">Repo: {{ selected.repo || '—' }} · rank {{ selected.rank || 0 }}</p>
+        <p class="tm-muted">Project: {{ selected.project || '—' }} · rank {{ selected.rank || 0 }}</p>
+        <p v-if="selected.projectLinks && selected.projectLinks.length" class="tm-muted" data-test="ticket-project-links">
+          <a v-for="link in selected.projectLinks" :key="link.url" :href="link.url" target="_blank" rel="noopener noreferrer">{{ link.url }}</a>
+        </p>
         <p v-if="selected.childIds && selected.childIds.length" class="tm-muted">Children: {{ selected.childIds.join(', ') }}</p>
         <p v-if="selectedPr && prHref(selectedPr)" class="tm-muted" data-test="ticket-pr">PR: <a :href="prHref(selectedPr)" target="_blank" rel="noopener noreferrer">{{ selectedPr.repo }}#{{ selectedPr.number }}</a> · {{ selectedPr.reviewStatus }}<span v-if="selectedPr.risky"> · risky</span></p>
         <div v-if="screenshots.length" class="tm-shots" data-test="ticket-screenshots">
@@ -202,7 +206,7 @@ const creating = ref(false);
 const selected = ref(null);
 const selectedPr = ref(null);
 const screenshots = ref([]);
-const form = reactive({ title: '', description: '', goal: '', acceptance: '', outOfScope: '', stopIf: '', priority: 'normal', important: false, repo: '', category: 'work', notes: '' });
+const form = reactive({ title: '', description: '', goal: '', acceptance: '', outOfScope: '', stopIf: '', priority: 'normal', important: false, project: '', projectLink: '', category: 'work', notes: '' });
 const selectedActivity = ref([]);
 let refreshTimer = null;
 const shapes = SHAPES;
@@ -210,7 +214,7 @@ const colors = COLORS;
 const isOwner = computed(() => board.value.me && board.value.me.role === 'owner');
 const canManageKeys = computed(() => board.value.me && (board.value.me.role === 'owner' || board.value.me.role === 'admin'));
 const lightTheme = ref(typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme') === 'light');
-const pilotRepo = ref('Muscle-Crab/clingNote');
+const pilotRepo = ref('');
 const chatOpen = ref(false);
 const chat = ref([]);
 const chatText = ref('');
@@ -258,7 +262,7 @@ const ticketsIn = (status) => (board.value.tickets || []).filter((t) => {
 const applyBoard = (data) => {
   board.value = data;
   workspaceId.value = data.workspace && data.workspace.id;
-  pilotRepo.value = (data.workspace && data.workspace.pilot && data.workspace.pilot.repository) || 'Muscle-Crab/clingNote';
+  pilotRepo.value = (data.workspace && data.workspace.pilot && data.workspace.pilot.repository) || '';
 };
 const load = async () => {
   error.value = '';
@@ -364,11 +368,11 @@ const approveMerge = () => run(async () => { await teamApi('approvePrMerge', { w
 const create = () => run(async () => {
   await teamApi('createTicket', { workspaceId: workspaceId.value, fields: {
     title: form.title, description: form.description, goal: form.goal, outOfScope: form.outOfScope, stopIf: form.stopIf, priority: form.priority,
-    important: form.important, repo: form.repo, category: form.category, notes: form.notes, status: 'backlog',
+    important: form.important, project: form.project, projectLinks: form.projectLink ? [form.projectLink] : [], category: form.category, notes: form.notes, status: 'backlog',
     acceptanceCriteria: form.acceptance.split('\n').map((s) => s.trim()).filter(Boolean),
   } });
   creating.value = false;
-  form.title = ''; form.description = ''; form.goal = ''; form.acceptance = ''; form.notes = ''; form.repo = ''; form.category = 'work';
+  form.title = ''; form.description = ''; form.goal = ''; form.acceptance = ''; form.notes = ''; form.project = ''; form.projectLink = ''; form.category = 'work';
 });
 const setLook = (botId, patch) => run(() => teamApi('setBotLook', { workspaceId: workspaceId.value, botId, ...patch }));
 const canDrag = computed(() => board.value.me && board.value.me.role === 'owner');

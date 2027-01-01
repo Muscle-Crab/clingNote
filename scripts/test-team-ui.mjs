@@ -36,7 +36,9 @@ assert.ok(view.includes('data-test="ticket-activity"') && view.includes('listAct
 assert.ok(view.includes('setInterval') && view.includes('visibilitychange'));
 assert.ok(view.includes('value="personal"') && view.includes('value="work"'));
 assert.ok(view.includes('Crabby') || fs.readFileSync(new URL('../src/utils/teamDemo.js', import.meta.url), 'utf8').includes('Crabby'));
-assert.ok(fs.readFileSync(new URL('../src/utils/teamDemo.js', import.meta.url), 'utf8').includes('Muscle-Crab/clingNote'));
+assert.ok(view.includes('data-test="team-new-project"') && view.includes('data-test="team-new-link"'));
+assert.ok(view.includes('v-if="isOwner" class="tm-filter tm-filter--repo">Default repo'));
+assert.ok(!view.includes('v-for="project in'));
 assert.ok(!fs.readFileSync(new URL('../src/utils/teamDemo.js', import.meta.url), 'utf8').includes('General'));
 assert.ok(nav.includes('data-test="nav-team"') && nav.includes('teamVisible'));
 assert.ok(router.includes("path: '/team'"));

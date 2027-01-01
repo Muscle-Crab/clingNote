@@ -21,13 +21,13 @@ const DEFAULTS = {
 
 const PRIORITY_RANK = { urgent: 0, high: 1, normal: 2, low: 3 };
 
-// Pilot defaults. Change TEAM_PILOT_REPO (or pass repository at bootstrap) when Dalton picks the repo.
+// Pilot defaults. Tickets are project-agnostic; a workspace repo is optional.
 const PILOT = {
   bots: ['Nori', 'Ad', 'Ian', 'Crabby'],
   botId: 'bot_crabby',
   botName: 'Crabby',
   accountId: 'acct-grok-1',
-  repository: 'Muscle-Crab/clingNote',
+  repository: '',
   roster: [
     { botId: 'bot_nori', botName: 'Nori', accountId: 'acct-nori', role: 'worker', isLead: false },
     { botId: 'bot_ad', botName: 'Ad', accountId: 'acct-ad', role: 'reviewer', isLead: false },
@@ -37,8 +37,8 @@ const PILOT = {
 };
 
 const pilotRepository = (override) => {
-  const value = override || process.env.TEAM_PILOT_REPO || PILOT.repository;
-  return String(value || PILOT.repository);
+  const value = override || process.env.TEAM_PILOT_REPO || PILOT.repository || '';
+  return String(value || '');
 };
 
 module.exports = { DEFAULTS, PRIORITY_RANK, PILOT, pilotRepository };

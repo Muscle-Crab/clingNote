@@ -8,6 +8,7 @@ const { writeAudit } = require('./audit');
 const { loadHuman, listUserWorkspaces, requireWrite, requireAdmin, canAccessTicket, loadAccessibleTicket } = require('./access');
 const { BOARD, assertMove } = require('./workflow');
 const { DEFAULTS, PILOT, pilotRepository } = require('./defaults');
+const { normalizeProjectFields } = require('./project');
 const { DEFAULT_BOT_SCOPES, normalizeBotScopes } = require('./scopes');
 const github = require('./github');
 const messages = require('./messages');
@@ -49,7 +50,7 @@ async function bootstrap(db, { uid, email, name, emailVerified, repository = nul
   const workspaceId = `ws_${id()}`;
   const repo = pilotRepository(repository);
   await model.createWorkspace(db, { workspaceId, name: 'Team', ownerUid: uid, ownerName: name || 'Owner', nowMs, repository: repo });
-  await model.createProject(db, { workspaceId, projectId: 'cn', key: 'CN', name: 'ClingNote', repository: repo, nowMs });
+  await model.createProject(db, { workspaceId, projectId: 'cn', key: 'CN', name: 'Team', repository: repo, nowMs });
   await seedPilotBots(db, { workspaceId, ownerUid: uid, nowMs });
   await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || uid, action: 'workspace.bootstrap', nowMs });
   return { workspaceId, created: true, repository: repo, pilotBot: PILOT.botName, bots: PILOT.bots };
@@ -80,13 +81,15 @@ async function seedPilotBots(db, { workspaceId, ownerUid, nowMs = Date.now() }) 
 async function setPilotRepo(db, { workspaceId, uid, name, repository, nowMs = Date.now() }) {
   const member = await loadHuman(db, workspaceId, uid);
   requireAdmin(member);
-  const repo = clip(repository, 120);
-  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw err(400, 'BAD_REQUEST', 'repository must look like owner/name');
+  const repo = clip(repository, 240);
+  if (repo && !/^[\w.-]+\/[\w.-]+$/.test(repo) && !/^https:\/\//.test(repo)) {
+    throw err(400, 'BAD_REQUEST', 'repository must be owner/name or an https URL');
+  }
   const wsRef = db.doc(P.workspace(workspaceId));
   const ws = await wsRef.get();
   if (!ws.exists) throw err(404, 'NOT_FOUND', 'Workspace not found');
   await wsRef.set({ pilot: { ...(ws.data().pilot || {}), bots: [...PILOT.bots], repository: repo }, updatedAt: new Date(nowMs) }, { merge: true });
-  await db.doc(P.project(workspaceId, 'cn')).set({ repositories: [repo], updatedAt: new Date(nowMs) }, { merge: true });
+  await db.doc(P.project(workspaceId, 'cn')).set({ repositories: repo ? [repo] : [], updatedAt: new Date(nowMs) }, { merge: true });
   await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: 'pilot.repo', detail: { repository: repo }, nowMs });
   return { ok: true, repository: repo };
 }
@@ -211,9 +214,12 @@ async function updateTicket(db, { workspaceId, uid, name, ticketId, patch, nowMs
   requireWrite(member);
   const ref = db.doc(P.ticket(workspaceId, ticketId));
   const snap = await loadHumanTicket(db, workspaceId, ticketId, uid);
-  const allowed = ['title', 'description', 'goal', 'acceptanceCriteria', 'outOfScope', 'stopIf', 'priority', 'repo', 'blockedByIds', 'childIds', 'parentId', 'important', 'rank', 'preferredBotId', 'proofRequired', 'labels', 'category', 'notes'];
+  const allowed = ['title', 'description', 'goal', 'acceptanceCriteria', 'outOfScope', 'stopIf', 'priority', 'repo', 'project', 'projectLinks', 'blockedByIds', 'childIds', 'parentId', 'important', 'rank', 'preferredBotId', 'proofRequired', 'labels', 'category', 'notes'];
   const next = { updatedAt: new Date(nowMs), version: (snap.data().version || 1) + 1 };
   allowed.forEach((k) => { if (Object.prototype.hasOwnProperty.call(patch, k)) next[k] = patch[k]; });
+  if (['project', 'projectLinks', 'repo', 'projectName', 'projectLink'].some((k) => Object.prototype.hasOwnProperty.call(patch, k))) {
+    Object.assign(next, normalizeProjectFields({ ...snap.data(), ...patch }));
+  }
   if (Object.prototype.hasOwnProperty.call(patch, 'labels')) {
     next.labels = personal.assertPersonalLabelChange(snap.data(), uid, patch.labels);
   }

@@ -63,9 +63,9 @@ function safeGithubPrUrl(url, repo, number) {
 }
 
 async function allowedRepo(db, workspaceId, repo) {
+  if (!/^[\w.-]+\/[\w.-]+$/.test(String(repo || ''))) throw err(400, 'BAD_PR', 'repo must look like owner/name');
   const ws = await db.doc(P.workspace(workspaceId)).get();
-  const pilot = ws.exists && ws.data().pilot && ws.data().pilot.repository;
-  if (pilot && repo !== pilot) throw err(403, 'REPO_DENIED', 'PR repo is not the workspace pilot repo');
+  if (!ws.exists) throw err(404, 'NOT_FOUND', 'Workspace not found');
   return repo;
 }
 
