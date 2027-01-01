@@ -50,7 +50,7 @@ await step('author cannot review their own submission, and tests are required', 
   }
   await botApi.route(db, ad, {
     method: 'POST', path: `/tickets/${created.ticketId}/test-results`,
-    body: { summary: 'npm test passed', passed: true }, headers: {},
+    body: { summary: 'npm test passed', command: 'npm test', passed: true }, headers: {},
   });
   const approved = await botApi.route(db, ad, { method: 'POST', path: `/tickets/${created.ticketId}/approve-review`, headers: {} });
   if (approved.status !== 'done') throw new Error('reviewer approval did not mark Done');
@@ -73,7 +73,7 @@ await step('approval is bound to the PR head SHA when a PR is linked', async () 
   });
   await botApi.route(db, ad, {
     method: 'POST', path: `/tickets/${ticket.ticketId}/test-results`,
-    body: { summary: 'sha tests', passed: true }, headers: {},
+    body: { summary: 'sha tests', command: 'npm test', sha: 'aaa111', passed: true }, headers: {},
   });
   await github.syncPullRequest(db, {
     workspaceId, prId: 'Muscle-Crab_clingNote#36', snapshot: { headSha: 'bbb222' },
@@ -96,7 +96,7 @@ await step('review tools refuse tickets that are not submitted', async () => {
   try {
     await botApi.route(db, ad, {
       method: 'POST', path: `/tickets/${ticket.ticketId}/test-results`,
-      body: { summary: 'too early', passed: true }, headers: {},
+      body: { summary: 'too early', command: 'npm test', passed: true }, headers: {},
     });
     throw new Error('in-progress review should fail');
   } catch (e) {
@@ -130,7 +130,7 @@ await step('review tools refuse tickets that are not submitted', async () => {
   if (!notice || notice.botId !== 'bot_ad' || notice.type !== 'review.requested') throw new Error('reviewer was not notified after submit');
   await botApi.route(db, ad, {
     method: 'POST', path: `/tickets/${ticket.ticketId}/test-results`,
-    body: { summary: 'needs another pass', passed: false }, headers: {},
+    body: { summary: 'needs another pass', command: 'npm test', passed: false }, headers: {},
   });
   const changed = await botApi.route(db, ad, {
     method: 'POST', path: `/tickets/${ticket.ticketId}/request-changes`,
@@ -211,7 +211,7 @@ await step('merge waits for reviewer approval and owner approval stays optional'
   });
   await botApi.route(db, ad, {
     method: 'POST', path: `/tickets/${ticket.ticketId}/test-results`,
-    body: { summary: 'merge tests', passed: true }, headers: {},
+    body: { summary: 'merge tests', command: 'npm test', sha: 'abc123', passed: true }, headers: {},
   });
   await botApi.route(db, ad, { method: 'POST', path: `/tickets/${ticket.ticketId}/approve-review`, headers: {} });
   const allowed = await github.requestMerge(db, { workspaceId, prId: linked.prId });

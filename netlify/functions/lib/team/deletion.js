@@ -117,6 +117,8 @@ async function archiveOwnedWorkspace(db, workspaceId, uid) {
   await deleteWorkspaceQuery(db, 'botWakeJobs', workspaceId);
   await deleteAccountIdentities(db, workspaceId);
   await deleteBotSecrets(db, workspaceId);
+  await deleteWorkspaceQuery(db, 'botRateLimits', workspaceId);
+  await deleteLaterCollections(db, workspaceId);
 }
 
 async function deleteOauthRecords(db, workspaceId) {
@@ -150,6 +152,25 @@ async function deleteBotSecrets(db, workspaceId) {
   for (const member of members.docs) {
     if (member.data().type !== 'bot') continue;
     await db.doc(`botWebhookSecrets/${member.id}`).delete().catch(() => {});
+  }
+}
+
+async function deleteLaterCollections(db, workspaceId) {
+  const members = await db.collection(P.members(workspaceId)).get();
+  for (const member of members.docs) {
+    if (member.data().type !== 'bot') continue;
+    const events = await db.collection(`${P.workspace(workspaceId)}/botInbox/${member.id}/events`).get();
+    for (const event of events.docs) await event.ref.delete();
+  }
+  const tickets = await db.collection(P.tickets(workspaceId)).get();
+  for (const ticket of tickets.docs) {
+    const checkpoints = await db.collection(`${P.ticket(workspaceId, ticket.id)}/checkpoints`).get();
+    for (const row of checkpoints.docs) await row.ref.delete();
+  }
+  const projects = await db.collection(P.projects(workspaceId)).get();
+  for (const project of projects.docs) {
+    const decisions = await db.collection(`${P.project(workspaceId, project.id)}/decisions`).get();
+    for (const row of decisions.docs) await row.ref.delete();
   }
 }
 

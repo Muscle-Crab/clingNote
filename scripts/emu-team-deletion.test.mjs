@@ -11,6 +11,7 @@ const { dispatch } = require('../netlify/functions/lib/team/human.js');
 const botApi = require('../netlify/functions/lib/team/botApi.js');
 const model = require('../netlify/functions/lib/team/model.js');
 const { deleteTeamRecords } = require('../netlify/functions/lib/team/deletion.js');
+const inbox = require('../netlify/functions/lib/team/inbox.js');
 
 const db = getAdmin().firestore();
 const owner = { uid: 'ZZDELOwner', email: 'owner@example.test', name: 'Dalton' };
@@ -63,10 +64,19 @@ await step('owner deletion archives the workspace, drops keys, releases claims, 
   await db.doc(`botAccountIdentities/${workspaceId}_hash`).set({ workspaceId, accountId: 'acct-1' });
   await db.doc('botWebhookSecrets/bot_crabby').set({ botId: 'bot_crabby', secret: 'wake-secret' });
   await db.doc('botWakeJobs/wake-del').set({ workspaceId, botId: 'bot_crabby', ticketId: created.ticketId });
+  await db.doc('botRateLimits/rate-del').set({ workspaceId, botId: 'bot_crabby', count: 1 });
+  await inbox.enqueue(db, {
+    workspaceId, botId: 'bot_crabby', eventId: 'evt-del', type: 'mention',
+    ticketId: created.ticketId, title: 'Mention', body: 'Please look',
+  });
+  const queued = await db.doc(`botWorkspaces/${workspaceId}/botInbox/bot_crabby/events/evt-del`).get();
+  if (!queued.exists) throw new Error('inbox enqueue did not store the event');
+  await db.doc(`botWorkspaces/${workspaceId}/tickets/${created.ticketId}/checkpoints/cp-del`).set({ note: 'keep?' });
+  await db.doc(`botWorkspaces/${workspaceId}/projects/cn/decisions/dec-del`).set({ text: 'decision' });
   await deleteTeamRecords(db, owner.uid);
   const shot = await db.doc(`botWorkspaces/${workspaceId}/tickets/${created.ticketId}/attachments/shot1`).get();
   if (shot.exists) throw new Error('attachment metadata remains');
-  for (const path of ['botOauthClients/client-del', 'botOauthClients/client-approved', 'botOauthCodes/code-del', 'botWakeJobs/wake-del', `botAccountIdentities/${workspaceId}_hash`, 'botWebhookSecrets/bot_crabby']) {
+  for (const path of ['botOauthClients/client-del', 'botOauthClients/client-approved', 'botOauthCodes/code-del', 'botWakeJobs/wake-del', `botAccountIdentities/${workspaceId}_hash`, 'botWebhookSecrets/bot_crabby', 'botRateLimits/rate-del', `botWorkspaces/${workspaceId}/botInbox/bot_crabby/events/evt-del`, `botWorkspaces/${workspaceId}/tickets/${created.ticketId}/checkpoints/cp-del`, `botWorkspaces/${workspaceId}/projects/cn/decisions/dec-del`]) {
     const row = await db.doc(path).get();
     if (row.exists) throw new Error(path + ' remains');
   }

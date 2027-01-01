@@ -230,11 +230,18 @@ async function recordTestResults(db, { workspaceId, botId, ticketId, results, no
   const ticket = ticketSnap.data();
   assertSubmittedReview(ticket, botId);
   const summary = clip(results && (results.summary || results), 2000);
-  if (!summary) throw err(400, 'TEST_RESULTS_REQUIRED', 'Test results are required');
-  const passed = !(results && results.passed === false);
+  const command = clip(results && results.command, 400);
+  const sha = clip(results && (results.sha || results.headSha), 80);
+  if (!summary || !command || typeof (results && results.passed) !== 'boolean') {
+    throw err(400, 'TEST_RESULTS_REQUIRED', 'Test evidence needs command, pass/fail, and a summary');
+  }
+  if (ticket.currentPrId && !sha) throw err(400, 'TEST_RESULTS_REQUIRED', 'Test evidence needs the commit SHA');
+  const passed = results.passed === true;
   const record = {
-    summary, passed, recordedBy: botId, reviewRound: ticket.reviewRound || 0,
-    headSha: ticket.submissionHeadSha || null, createdAt: new Date(nowMs),
+    summary, command, passed, sha: sha || ticket.submissionHeadSha || null,
+    logArtifact: clip(results && (results.logArtifact || results.log), 400) || null,
+    recordedBy: botId, reviewRound: ticket.reviewRound || 0,
+    headSha: sha || ticket.submissionHeadSha || null, createdAt: new Date(nowMs),
   };
   await db.doc(P.ticket(workspaceId, ticketId)).set({ testResults: record, updatedAt: new Date(nowMs) }, { merge: true });
   await db.collection(P.reviews(workspaceId, ticketId)).add({ ...record, kind: 'tests' });
@@ -243,8 +250,8 @@ async function recordTestResults(db, { workspaceId, botId, ticketId, results, no
 }
 
 function assertApprovalBinding(ticket, headSha) {
-  if (!ticket.testResults || !ticket.testResults.summary) throw err(409, 'TEST_RESULTS_REQUIRED', 'Test results are required');
-  if (ticket.testResults.passed === false) throw err(409, 'TESTS_FAILED', 'Failed tests cannot be approved');
+  if (!ticket.testResults || !ticket.testResults.summary || !ticket.testResults.command) throw err(409, 'TEST_RESULTS_REQUIRED', 'Test results are required');
+  if (ticket.testResults.passed !== true) throw err(409, 'TESTS_FAILED', 'Failed tests cannot be approved');
   if ((ticket.testResults.reviewRound || 0) !== (ticket.reviewRound || 0)) {
     throw err(409, 'STALE_REVIEW', 'Test results belong to an earlier submission round');
   }
@@ -265,6 +272,16 @@ async function approveReview(db, { workspaceId, botId, ticketId, nowMs = Date.no
   assertSubmittedReview(ticket, botId);
   const headSha = await currentPrHead(db, workspaceId, ticket);
   assertApprovalBinding(ticket, headSha);
+  if (ticket.currentPrId) {
+    const prSnap = await db.doc(P.pr(workspaceId, ticket.currentPrId)).get();
+    const pr = prSnap.exists ? prSnap.data() : {};
+    const live = pr.liveHeadSha || pr.headSha || null;
+    if (live && headSha && live !== headSha) throw err(409, 'STALE_SHA', 'Live PR head changed');
+    const preview = pr.previewStatus || pr.ciStatus || null;
+    if (preview && preview !== 'success' && preview !== 'ready') {
+      throw err(409, 'CI_NOT_GREEN', 'Live CI or Netlify preview is not green');
+    }
+  }
   const ws = await db.doc(P.workspace(workspaceId)).get();
   const reviewCount = Math.max(0, ((ws.exists && ws.data().reviewCount) || 1) - 1);
   await db.doc(P.ticket(workspaceId, ticketId)).set({

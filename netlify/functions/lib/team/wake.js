@@ -290,12 +290,21 @@ async function notifyInbox(db, { workspaceId, botId, event, nowMs = Date.now() }
   const wakeUrl = botSnap.data().wakeUrl;
   if (!wakeUrl) return { skipped: true, reason: 'no-wake-url' };
   const secret = await loadSecret(db, botId, nowMs);
+  let title = event.title;
+  let priority = (event.payload && event.payload.priority) || 'normal';
+  if (event.ticketId) {
+    const ticketSnap = await db.doc(P.ticket(workspaceId, event.ticketId)).get();
+    if (ticketSnap.exists) {
+      title = ticketSnap.data().title || title;
+      priority = ticketSnap.data().priority || priority;
+    }
+  }
   const payload = {
     type: event.type,
     eventId: event.eventId,
     ticketId: event.ticketId || null,
-    title: event.title,
-    priority: (event.payload && event.payload.priority) || 'normal',
+    title,
+    priority,
     claimLink: event.ticketId ? claimLink(event.ticketId) : null,
   };
   let result;

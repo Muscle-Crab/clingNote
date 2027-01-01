@@ -251,6 +251,16 @@ async function route(db, auth, { method, path, query, body, headers, nowMs = Dat
   const p = String(path || '/').replace(/\/+$/, '') || '/';
   const mutating = method !== 'GET' && p !== '/heartbeat';
   if (mutating) {
+    const ticketMatch = /^\/tickets\/([^/]+)/.exec(p);
+    if (ticketMatch && ticketMatch[1] !== 'claim-next') {
+      await loadBotTicket(db, auth.workspaceId, ticketMatch[1], auth.botId);
+    }
+    if (body && body.ticketId) await loadBotTicket(db, auth.workspaceId, body.ticketId, auth.botId);
+    if (p === '/messages') {
+      const channelId = (body && body.channelId) || 'general';
+      await messages.assertChannelAccess(db, auth.workspaceId, channelId, auth.botId);
+      await messages.assertTicketChannelAccess(db, auth.workspaceId, channelId, body && body.ticketId, { type: 'bot', id: auth.botId });
+    }
     const pause = require('./pause');
     await pause.assertNotPaused(db, auth.workspaceId, auth.botId);
   }
@@ -446,6 +456,14 @@ async function route(db, auth, { method, path, query, body, headers, nowMs = Dat
       text: `@${bot.verifiedName || bot.displayName} ${reason}`, nowMs,
       author: { id: auth.botId, type: 'bot', name: auth.bot.displayName },
     });
+  }
+  if (method === 'POST' && p === '/prs/merge-check') {
+    requireScope(auth.scopes, 'prs:write');
+    return github.requestMerge(db, { workspaceId: auth.workspaceId, prId: body && body.prId, botId: auth.botId });
+  }
+  if (method === 'POST' && p === '/prs/record-merge') {
+    requireScope(auth.scopes, 'prs:write');
+    return github.recordMerge(db, { workspaceId: auth.workspaceId, prId: body && body.prId, sha: body && body.sha, botId: auth.botId, nowMs });
   }
   if (method === 'POST' && p === '/prs/sync') {
     requireScope(auth.scopes, 'prs:write');
