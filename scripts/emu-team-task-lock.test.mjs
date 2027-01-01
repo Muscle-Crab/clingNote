@@ -159,6 +159,39 @@ await step('an emergency start is invalid after a selection or lock-state versio
   if (after.emergencyUntil && after.emergencyUntil > started + 30000) throw new Error('stale start lifted the lock');
 });
 
+await step('concurrent version bumps keep every increment and a late unlock rechecks them', async () => {
+  const { bumpLockVersions, emergencyUnlock } = require('../netlify/functions/lib/team/taskLock.js');
+  await db.doc(`botTaskLocks/${owner.uid}`).set({
+    uid: owner.uid, selectionVersion: 4, lockStateVersion: 2, emergencyUntil: null, emergencyRequestedAt: null,
+  }, { merge: true });
+  await Promise.all([
+    bumpLockVersions(db, owner.uid, { selection: true }),
+    bumpLockVersions(db, owner.uid, { selection: true }),
+    bumpLockVersions(db, owner.uid, { lockState: true }),
+  ]);
+  const bumped = (await db.doc(`botTaskLocks/${owner.uid}`).get()).data() || {};
+  if (bumped.selectionVersion !== 6 || bumped.lockStateVersion !== 3) {
+    throw new Error(`concurrent bumps lost an increment: ${bumped.selectionVersion}/${bumped.lockStateVersion}`);
+  }
+  await dispatch(db, owner, { action: 'createPersonal', workspaceId, fields: { title: 'Recheck unlock', assignee: 'me', mustDo: true } });
+  const started = Date.now();
+  try {
+    await emergencyUnlock(db, { workspaceId, uid: owner.uid, nowMs: started });
+    throw new Error('emergency start was not recorded');
+  } catch (e) {
+    if (e.code !== 'WAIT_REQUIRED') throw e;
+  }
+  await bumpLockVersions(db, owner.uid, { selection: true, nowMs: started + 1000 });
+  try {
+    await emergencyUnlock(db, { workspaceId, uid: owner.uid, nowMs: started + 30000 });
+    throw new Error('unlock completed after a concurrent selection bump');
+  } catch (e) {
+    if (e.code !== 'WAIT_REQUIRED') throw e;
+  }
+  const after = (await db.doc(`botTaskLocks/${owner.uid}`).get()).data() || {};
+  if (after.emergencyUntil && after.emergencyUntil > started + 30000) throw new Error('late unlock lifted the lock');
+});
+
 await step('a viewer cannot complete an assigned personal ticket', async () => {
   const model = require('../netlify/functions/lib/team/model.js');
   await model.addHumanMember(db, { workspaceId, uid: 'ZZLOCKViewer', displayName: 'Viewer', role: 'viewer' });
