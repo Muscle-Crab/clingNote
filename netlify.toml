@@ -85,3 +85,7 @@ external_node_modules = ["firebase-admin", "@opentelemetry/api"]
 [functions."team-mcp"]
 included_files = ["netlify/functions/lib/**"]
 external_node_modules = ["firebase-admin", "@opentelemetry/api"]
+
+[functions."team-sweep"]
+schedule = "*/15 * * * *"
+external_node_modules = ["firebase-admin"]
