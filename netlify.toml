@@ -2,6 +2,19 @@
 publish = "dist"  # or "build" if using Vite or React
 functions = "netlify/functions"
 
+# Firebase Authentication helper on the app's own origin. Must precede the SPA fallback.
+[[redirects]]
+from = "/__/auth/*"
+to = "https://clingnote-463b4.firebaseapp.com/__/auth/:splat"
+status = 200
+force = true
+
+[[redirects]]
+from = "/__/firebase/*"
+to = "https://clingnote-463b4.firebaseapp.com/__/firebase/:splat"
+status = 200
+force = true
+
 [[redirects]]
 from = "/*"
 to = "/index.html"
