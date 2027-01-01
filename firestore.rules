@@ -596,11 +596,17 @@ service cloud.firestore {
       match /projects/{projectId} {
         allow read: if teamHumanMember(workspaceId);
         allow write: if false;
+        match /decisions/{decisionId} {
+          allow read, write: if false;
+        }
       }
       match /tickets/{ticketId} {
         allow get: if teamHumanMember(workspaceId) && teamTicketDataReadable(resource.data);
         allow list: if false;
         allow write: if false;
+        match /checkpoints/{checkpointId} {
+          allow read, write: if false;
+        }
         match /handoffs/{handoffId} {
           allow get: if teamTicketReadable(workspaceId, ticketId);
           allow list: if false;
@@ -643,6 +649,12 @@ service cloud.firestore {
         allow list: if false;
         allow write: if false;
       }
+      match /botInbox/{botId} {
+        allow read, write: if false;
+        match /events/{eventId} {
+          allow read, write: if false;
+        }
+      }
       match /channels/{channelId} {
         allow get: if teamHumanMember(workspaceId) && teamChannelReadable(workspaceId, channelId);
         allow list: if false;
@@ -680,6 +692,7 @@ service cloud.firestore {
     match /botDigests/{id} { allow read, write: if false; }
     match /botGithubTokens/{botId} { allow read, write: if false; }
     match /botWorkSecrets/{id} { allow read, write: if false; }
+    match /botRateLimits/{id} { allow read, write: if false; }
     match /botTaskLocks/{uid} { allow read, write: if false; }
     // ===== ClingNote Team (bot workspace) END =====
 

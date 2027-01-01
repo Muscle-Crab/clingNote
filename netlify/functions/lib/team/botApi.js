@@ -13,6 +13,7 @@ const { deliverOutbox } = require('./notifySend');
 const jira = require('./jira');
 const review = require('./review');
 const attachments = require('./attachments');
+const { ticketMatchesProject } = require('./project');
 
 async function maybeDeliver(db) {
   try { await deliverOutbox(db); } catch (e) { /* delivery stays best-effort and gated */ }
@@ -109,6 +110,7 @@ async function listTickets(db, auth, query = {}) {
   let rows = snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((t) => botCanSeeTicket(t, auth.botId));
   if (query.status) rows = rows.filter((t) => t.status === query.status);
   if (query.important === '1' || query.important === true) rows = rows.filter((t) => t.important);
+  if (query.project) rows = rows.filter((t) => ticketMatchesProject(t, query.project));
   rows = rows.map((t) => ({
     ...t,
     childIds: (t.childIds || []).filter((childId) => byId[childId] && botCanSeeTicket(byId[childId], auth.botId)),
@@ -121,7 +123,9 @@ async function getTicket(db, auth, ticketId) {
   const snap = await loadBotTicket(db, auth.workspaceId, ticketId, auth.botId);
   const handoffs = await db.collection(P.handoffs(auth.workspaceId, ticketId)).get();
   const childIds = await visibleBotChildIds(db, auth.workspaceId, auth.botId, snap.data().childIds);
-  return { ticket: { id: snap.id, ...snap.data(), childIds }, handoffs: handoffs.docs.map((d) => ({ id: d.id, ...d.data() })) };
+  const trust = require('./trust');
+  const ticket = await trust.decorateTicket(db, auth.workspaceId, { id: snap.id, ...snap.data(), childIds });
+  return { ticket, handoffs: handoffs.docs.map((d) => ({ id: d.id, ...d.data() })) };
 }
 
 async function claimNext(db, auth, { idempotencyKey, nowMs }) {
@@ -154,7 +158,13 @@ async function handoff(db, auth, { leaseId, attempt, fencingToken, idempotencyKe
     handoff: note, nowMs,
   });
   const toBotId = note && (note.toBotId || note.nextBotId);
-  if (toBotId) await jira.handoffToBot(db, { workspaceId: auth.workspaceId, botId: auth.botId, toBotId, ticketId: result.ticketId, nowMs });
+  if (toBotId) {
+    await jira.handoffToBot(db, { workspaceId: auth.workspaceId, botId: auth.botId, toBotId, ticketId: result.ticketId, nowMs });
+    try {
+      const wake = require('./wake');
+      await wake.notifyMention(db, { workspaceId: auth.workspaceId, botId: toBotId, ticketId: result.ticketId, nowMs, reason: 'handoff' });
+    } catch (e) { /* wake stays best-effort */ }
+  }
   await writeAudit(db, { workspaceId: auth.workspaceId, actorType: 'bot', actorId: auth.botId, actorName: auth.bot.displayName, action: 'ticket.handoff', ticketId: result.ticketId, nowMs });
   await maybeDeliver(db);
   return { ...result, toBotId: toBotId || null };
@@ -165,9 +175,11 @@ async function updateTicket(db, auth, { ticketId, leaseId, attempt, fencingToken
   const snap = await loadBotTicket(db, auth.workspaceId, ticketId, auth.botId);
   await claims.assertLease(db, { workspaceId: auth.workspaceId, botId: auth.botId, ticketId, leaseId, attempt, fencingToken, nowMs });
   const ref = db.doc(P.ticket(auth.workspaceId, ticketId));
-  const allowed = ['description', 'goal', 'acceptanceCriteria', 'outOfScope', 'stopIf', 'proofRequired'];
+  const blocked = ['description', 'goal', 'acceptanceCriteria', 'outOfScope', 'stopIf', 'proofRequired'];
+  if (blocked.some((k) => patch && Object.prototype.hasOwnProperty.call(patch, k))) {
+    throw err(403, 'REQUIREMENTS_READONLY', 'Owner requirements are read-only. Propose changes in a comment.');
+  }
   const next = { updatedAt: new Date(nowMs), version: (snap.data().version || 1) + 1 };
-  allowed.forEach((k) => { if (Object.prototype.hasOwnProperty.call(patch || {}, k)) next[k] = patch[k]; });
   if (patch && patch.status === 'done') throw err(403, 'REVIEW_REQUIRED', 'A different bot must approve review before Done');
   if (patch && patch.status === 'in_review') {
     throw err(409, 'SUBMIT_REQUIRED', 'Submit the finished ticket for review instead of setting in_review');
@@ -177,7 +189,7 @@ async function updateTicket(db, auth, { ticketId, leaseId, attempt, fencingToken
   return { ok: true };
 }
 
-const BOT_CREATE_FIELDS = ['title', 'description', 'goal', 'acceptanceCriteria', 'outOfScope', 'stopIf', 'priority', 'repo', 'proofRequired', 'important', 'blockedByIds', 'parentId'];
+const BOT_CREATE_FIELDS = ['title', 'description', 'goal', 'acceptanceCriteria', 'outOfScope', 'stopIf', 'priority', 'repo', 'project', 'projectLinks', 'proofRequired', 'important', 'blockedByIds', 'parentId', 'category', 'notes', 'kind'];
 
 function allowBotCreateFields(fields = {}) {
   const out = {};
@@ -187,11 +199,14 @@ function allowBotCreateFields(fields = {}) {
   const labels = Array.isArray(fields.labels) ? fields.labels.filter((l) => l && l !== 'personal') : [];
   out.labels = labels;
   out.status = fields.status === 'ready' ? 'ready' : 'backlog';
+  out.category = fields.category === 'personal' ? 'personal' : 'work';
+  if (fields.kind === 'noncode' || fields.kind === 'code') out.kind = fields.kind;
   return out;
 }
 
 async function createTicket(db, auth, { fields, nowMs }) {
   requireScope(auth.scopes, 'tickets:write');
+  await require('./usage').hitLimit(db, { workspaceId: auth.workspaceId, botId: auth.botId, kind: 'create', nowMs });
   if (auth.bot.role === 'viewer') throw err(403, 'NOT_ELIGIBLE', 'Viewer bots cannot create tickets');
   const ticketId = `t_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
   const safe = allowBotCreateFields(fields);
@@ -234,6 +249,32 @@ async function route(db, auth, { method, path, query, body, headers, nowMs = Dat
   const attempt = Number(headers['x-team-attempt'] || (body && body.attempt));
   const fencingToken = headers['x-team-fencing'] || (body && body.fencingToken);
   const p = String(path || '/').replace(/\/+$/, '') || '/';
+  const mutating = method !== 'GET' && p !== '/heartbeat';
+  if (mutating) {
+    const ticketMatch = /^\/tickets\/([^/]+)/.exec(p);
+    if (ticketMatch && ticketMatch[1] !== 'claim-next') {
+      await loadBotTicket(db, auth.workspaceId, ticketMatch[1], auth.botId);
+    }
+    if (body && body.ticketId) await loadBotTicket(db, auth.workspaceId, body.ticketId, auth.botId);
+    if (p === '/messages') {
+      const channelId = (body && body.channelId) || 'general';
+      await messages.assertChannelAccess(db, auth.workspaceId, channelId, auth.botId);
+      await messages.assertTicketChannelAccess(db, auth.workspaceId, channelId, body && body.ticketId, { type: 'bot', id: auth.botId });
+    }
+    const pause = require('./pause');
+    await pause.assertNotPaused(db, auth.workspaceId, auth.botId);
+  }
+  if (method === 'GET' && p === '/inbox') {
+    requireScope(auth.scopes, 'events:read');
+    const inbox = require('./inbox');
+    return inbox.listInbox(db, { workspaceId: auth.workspaceId, botId: auth.botId, status: query && query.status });
+  }
+  const ack = /^\/inbox\/([^/]+)\/ack$/.exec(p);
+  if (method === 'POST' && ack) {
+    requireScope(auth.scopes, 'events:read');
+    const inbox = require('./inbox');
+    return inbox.ackEvent(db, { workspaceId: auth.workspaceId, botId: auth.botId, eventId: ack[1], nowMs });
+  }
   if (method === 'GET' && p === '/me') return me(db, auth);
   if (method === 'GET' && p === '/me/current-ticket') return currentTicket(db, auth);
   if (method === 'GET' && p === '/tickets') return listTickets(db, auth, query || {});
@@ -243,6 +284,62 @@ async function route(db, auth, { method, path, query, body, headers, nowMs = Dat
   const claimOne = /^\/tickets\/([^/]+)\/claim$/.exec(p);
   if (method === 'POST' && claimOne) return claimTicket(db, auth, { ticketId: claimOne[1], idempotencyKey: idem, nowMs });
   if (method === 'POST' && p === '/heartbeat') return heartbeat(db, auth, { leaseId, attempt, fencingToken, nowMs });
+  if (method === 'POST' && p === '/checkpoint') {
+    requireScope(auth.scopes, 'tickets:write');
+    return claims.checkpoint(db, {
+      workspaceId: auth.workspaceId, botId: auth.botId,
+      ticketId: (body && body.ticketId) || null, leaseId, attempt, fencingToken,
+      done: body && body.done, next: body && body.next, lastCommit: body && body.lastCommit,
+      openQuestions: body && body.openQuestions, branch: body && body.branch, nowMs,
+    });
+  }
+  if (method === 'GET' && p === '/project-profile') {
+    requireScope(auth.scopes, 'workspace:read');
+    const profile = require('./profile');
+    return profile.getProfile(db, { workspaceId: auth.workspaceId, projectId: (query && query.projectId) || 'cn' });
+  }
+  if (method === 'POST' && p === '/project-profile/decisions') {
+    requireScope(auth.scopes, 'tickets:write');
+    const profile = require('./profile');
+    return profile.appendDecision(db, {
+      workspaceId: auth.workspaceId, projectId: (body && body.projectId) || 'cn',
+      text: body && body.text, reason: body && body.reason, nowMs,
+      author: { type: 'bot', id: auth.botId, name: auth.bot.displayName },
+    });
+  }
+  if (method === 'POST' && p === '/out-of-usage') {
+    requireScope(auth.scopes, 'tickets:claim');
+    const usage = require('./usage');
+    const statusSnap = await db.doc(P.botStatus(auth.workspaceId, auth.botId)).get();
+    const status = statusSnap.exists ? await claims.resolveBotStatus(db, auth.workspaceId, auth.botId, statusSnap.data()) : {};
+    if (status.activeTicketId && body && body.done && body.next) {
+      await claims.checkpoint(db, {
+        workspaceId: auth.workspaceId, botId: auth.botId, ticketId: status.activeTicketId,
+        leaseId, attempt, fencingToken, done: body.done, next: body.next,
+        lastCommit: body.lastCommit, openQuestions: body.openQuestions, nowMs,
+      });
+    }
+    let released = null;
+    if (status.activeTicketId && status.leaseId) {
+      released = await claims.releaseLease(db, {
+        workspaceId: auth.workspaceId, botId: auth.botId, leaseId: status.leaseId,
+        attempt: attempt || (body && body.attempt), fencingToken: fencingToken || (body && body.fencingToken),
+        idempotencyKey: idem || `usage-${auth.botId}-${nowMs}`,
+        handoff: { done: (body && body.done) || 'Out of usage', next: (body && body.next) || 'Resume later', blockers: 'out_of_usage' },
+        nowMs,
+      });
+    }
+    await usage.markOutOfUsage(db, { workspaceId: auth.workspaceId, botId: auth.botId, accountId: auth.bot.accountId, nowMs });
+    return { ok: true, released: !!(released && released.released), ticketId: released && released.ticketId };
+  }
+  if (method === 'POST' && p === '/usage/check-in') {
+    requireScope(auth.scopes, 'workspace:read');
+    return require('./usage').checkIn(db, { workspaceId: auth.workspaceId, botId: auth.botId, nowMs });
+  }
+  if (method === 'POST' && p === '/resume') {
+    requireScope(auth.scopes, 'tickets:claim');
+    return claims.resumeTicket(db, { workspaceId: auth.workspaceId, botId: auth.botId, ticketId: body && body.ticketId, nowMs });
+  }
   if (method === 'POST' && p === '/handoff') return handoff(db, auth, { leaseId, attempt, fencingToken, idempotencyKey: idem, note: body && (body.handoff || body), nowMs });
   const patch = /^\/tickets\/([^/]+)$/.exec(p);
   if ((method === 'PATCH' || method === 'POST') && patch && body && body.patch) {
@@ -256,7 +353,8 @@ async function route(db, auth, { method, path, query, body, headers, nowMs = Dat
     requireScope(auth.scopes, 'tickets:write');
     return review.submitForReview(db, {
       workspaceId: auth.workspaceId, botId: auth.botId, ticketId: submit[1],
-      leaseId, attempt, fencingToken, note: body && (body.handoff || body.note), testResults: body && body.testResults, nowMs,
+      leaseId, attempt, fencingToken, note: body && (body.handoff || body.note), testResults: body && body.testResults,
+      reviewerBotId: body && body.reviewerBotId, nowMs,
     });
   }
   const tests = /^\/tickets\/([^/]+)\/test-results$/.exec(p);
@@ -311,7 +409,9 @@ async function route(db, auth, { method, path, query, body, headers, nowMs = Dat
     const channelId = (query && query.channelId) || 'general';
     await messages.assertChannelAccess(db, auth.workspaceId, channelId, auth.botId);
     await messages.assertTicketChannelAccess(db, auth.workspaceId, channelId, query && query.ticketId, { type: 'bot', id: auth.botId });
-    return { channelId, messages: await messages.listMessages(db, { workspaceId: auth.workspaceId, channelId }) };
+    const trust = require('./trust');
+    const rows = await messages.listMessages(db, { workspaceId: auth.workspaceId, channelId });
+    return { channelId, messages: await trust.decorateMessages(db, auth.workspaceId, rows) };
   }
   if (method === 'POST' && p === '/messages') {
     requireScope(auth.scopes, 'messages:write');
@@ -321,6 +421,49 @@ async function route(db, auth, { method, path, query, body, headers, nowMs = Dat
       text: body && body.text, attachments: body && body.attachments, ticketId: body && body.ticketId, nowMs,
       author: { id: auth.botId, type: 'bot', name: auth.bot.displayName },
     });
+  }
+  const comment = /^\/tickets\/([^/]+)\/comments$/.exec(p);
+  if (method === 'POST' && comment) {
+    requireScope(auth.scopes, 'messages:write');
+    await loadBotTicket(db, auth.workspaceId, comment[1], auth.botId);
+    return messages.postMessage(db, {
+      workspaceId: auth.workspaceId, channelId: messages.ticketChannel(comment[1]), ticketId: comment[1],
+      text: body && body.text, attachments: body && body.attachments, nowMs,
+      author: { id: auth.botId, type: 'bot', name: auth.bot.displayName },
+    });
+  }
+  if (method === 'GET' && comment) {
+    requireScope(auth.scopes, 'messages:read');
+    await loadBotTicket(db, auth.workspaceId, comment[1], auth.botId);
+    const channelId = messages.ticketChannel(comment[1]);
+    const trust = require('./trust');
+    const rows = await messages.listMessages(db, { workspaceId: auth.workspaceId, channelId });
+    return { channelId, messages: await trust.decorateMessages(db, auth.workspaceId, rows) };
+  }
+  const help = /^\/tickets\/([^/]+)\/help$/.exec(p);
+  if (method === 'POST' && help) {
+    requireScope(auth.scopes, 'messages:write');
+    await loadBotTicket(db, auth.workspaceId, help[1], auth.botId);
+    const target = String((body && (body.toBotId || body.toBot || body.mention)) || '').trim();
+    if (!target) throw err(400, 'BAD_REQUEST', 'toBotId required');
+    const members = await db.collection(P.members(auth.workspaceId)).get();
+    const bot = members.docs.map((d) => ({ id: d.id, ...d.data() }))
+      .find((m) => m.type === 'bot' && (m.id === target || String(m.verifiedName || m.displayName || '').toLowerCase() === target.toLowerCase()));
+    if (!bot) throw err(404, 'BOT_NOT_FOUND', 'Help target bot not found');
+    const reason = String((body && (body.reason || body.text)) || 'Need help').slice(0, 400);
+    return messages.postMessage(db, {
+      workspaceId: auth.workspaceId, channelId: messages.ticketChannel(help[1]), ticketId: help[1],
+      text: `@${bot.verifiedName || bot.displayName} ${reason}`, nowMs,
+      author: { id: auth.botId, type: 'bot', name: auth.bot.displayName },
+    });
+  }
+  if (method === 'POST' && p === '/prs/merge-check') {
+    requireScope(auth.scopes, 'prs:write');
+    return github.requestMerge(db, { workspaceId: auth.workspaceId, prId: body && body.prId, botId: auth.botId });
+  }
+  if (method === 'POST' && p === '/prs/record-merge') {
+    requireScope(auth.scopes, 'prs:write');
+    return github.recordMerge(db, { workspaceId: auth.workspaceId, prId: body && body.prId, sha: body && body.sha, botId: auth.botId, nowMs });
   }
   if (method === 'POST' && p === '/prs/sync') {
     requireScope(auth.scopes, 'prs:write');

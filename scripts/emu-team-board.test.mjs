@@ -28,11 +28,11 @@ await step('bootstrap creates workspace, project, and the four pilot bots', asyn
   if (names.slice().sort().join(',') !== 'Ad,Crabby,Ian,Nori') throw new Error('pilot bots missing: ' + names.join(','));
   const crabby = board.members.find((m) => m.id === 'bot_crabby');
   if (!crabby || crabby.avatarShape !== 'star' || crabby.avatarColor !== 'red') throw new Error('Crabby default look missing');
-  if ((board.workspace.pilot && board.workspace.pilot.repository) !== 'Muscle-Crab/clingNote') {
-    throw new Error('default pilot repo should be Muscle-Crab/clingNote');
+  if ((board.workspace.pilot && board.workspace.pilot.repository)) {
+    throw new Error('default workspace repo should be empty');
   }
-  const changed = await dispatch(db, owner, { action: 'setPilotRepo', workspaceId: created.workspaceId, repository: 'Muscle-Crab/clingNote' });
-  if (changed.repository !== 'Muscle-Crab/clingNote') throw new Error('pilot repo was not stored');
+  const changed = await dispatch(db, owner, { action: 'setPilotRepo', workspaceId: created.workspaceId, repository: 'https://gitlab.com/example/app' });
+  if (changed.repository !== 'https://gitlab.com/example/app') throw new Error('optional repo URL was not stored');
   globalThis.__ws = created.workspaceId;
 });
 
@@ -128,7 +128,7 @@ await step('review cap and approvals', async () => {
   });
   await botApi.route(db, ad, {
     method: 'POST', path: `/tickets/${globalThis.__ticket}/test-results`,
-    body: { summary: 'Board tests passed', passed: true }, headers: {},
+    body: { summary: 'Board tests passed', command: 'npm test', passed: true }, headers: {},
   });
   await botApi.route(db, ad, { method: 'POST', path: `/tickets/${globalThis.__ticket}/approve-review`, headers: {} });
   await dispatch(db, owner, { action: 'approveTicket', workspaceId: globalThis.__ws, ticketId: globalThis.__ticket });
@@ -179,7 +179,7 @@ await step('account deletion archives the owned workspace and revokes keys', asy
   const ws = await db.doc(`botWorkspaces/${globalThis.__ws}`).get();
   if (!ws.exists || ws.data().status !== 'archived') throw new Error('workspace not archived');
   const keys = await db.collection('botApiKeys').where('workspaceId', '==', globalThis.__ws).get();
-  if (keys.docs.some((d) => !d.data().revoked)) throw new Error('keys still active');
+  if (!keys.empty && keys.docs.some((d) => !d.data().revoked)) throw new Error('keys still active');
 });
 
 for (const r of results) console.log(r.join(' | '));

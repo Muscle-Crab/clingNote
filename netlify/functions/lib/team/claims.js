@@ -154,7 +154,7 @@ function assertBalancing({ bot, pools, statuses, members, ticket, nowMs, overrid
   let min = Infinity;
   poolsWithIdle.forEach((id) => {
     const pool = pools[id];
-    if (pool && pool.data.paused) return;
+    if (pool && (pool.data.paused || require('./usage').poolUnavailable(pool.data, nowMs))) return;
     const count = poolActiveCount({ id }, statuses, nowMs, null);
     if (count < min) min = count;
   });
@@ -203,14 +203,14 @@ function applyPoolDelta(tx, poolEntry, { activeDelta = 0, idleAdd = null, idleRe
   poolEntry.data.idleBotIds = [...idle];
 }
 
-function releaseLeaseInTx(tx, db, { workspaceId, botId, status, ticketSnap, pools, nowMs, reason, markInterrupted, blockTicket, notifyOwner, ws }) {
+function releaseLeaseInTx(tx, db, { workspaceId, botId, status, ticketSnap, pools, nowMs, reason, markInterrupted, blockTicket, notifyOwner, ws, nextStatus = null }) {
   const ticketId = status.activeTicketId;
   const attempt = ticketSnap && ticketSnap.exists && ticketSnap.data().attempt ? ticketSnap.data().attempt.number : 0;
   const leaseId = status.leaseId;
   if (ticketSnap && ticketSnap.exists) {
     const t = ticketSnap.data();
     const next = {
-      status: t.status === 'in_progress' ? 'ready' : t.status,
+      status: nextStatus || (t.status === 'in_progress' ? 'ready' : t.status),
       assigneeBotId: t.assigneeBotId === botId ? null : t.assigneeBotId,
       attempt: t.attempt,
       interrupted: markInterrupted ? true : !!t.interrupted,
@@ -285,6 +285,7 @@ function assertClaimTarget({ ticket, bot, depSnaps, pool, allowInProgress = fals
   if (!roleCardAllows(bot.roleCard, ticket)) throw err(403, 'NOT_ELIGIBLE', 'Ticket is outside this bot role card');
   if (!depsOk(ticket, depSnaps)) throw err(409, 'TICKET_BLOCKED', 'Ticket dependencies are not done');
   if (pool && pool.data && pool.data.paused) throw err(409, 'POOL_PAUSED', 'Account pool is paused');
+  if (pool && pool.data && require('./usage').poolUnavailable(pool.data, Date.now())) throw err(409, 'ACCOUNT_UNAVAILABLE', 'Account is out of usage');
 }
 
 function pickFromReady({ ticketId, ticketSnaps, readyDocs, botId, bot, depSnaps }) {
@@ -365,6 +366,7 @@ async function claimInternal(db, opts) {
 
     const poolEntry = pools[bundle.bot.accountId];
     if (poolEntry && poolEntry.data.paused) throw err(409, 'POOL_PAUSED', 'Account pool is paused');
+    if (poolEntry && require('./usage').poolUnavailable(poolEntry.data, nowMs)) throw err(409, 'ACCOUNT_UNAVAILABLE', 'Account is out of usage');
 
     const settings = settingsOf(bundle.ws);
     const reviewFull = (bundle.ws.reviewCount || 0) >= (bundle.ws.reviewWipLimit || settings.reviewWipLimit);
@@ -402,6 +404,7 @@ async function claimInternal(db, opts) {
 
     tx.set(picked.ref, {
       status: 'in_progress', assigneeBotId: botId, interrupted: false, waitingForReviewSlot: false,
+      nextUp: false, nextUpReason: null,
       attempt, updatedAt: new Date(nowMs), version: (picked.data.version || 1) + 1,
     }, { merge: true });
     const personalWork = isPersonalTicket(picked.data);
@@ -436,7 +439,9 @@ async function claimInternal(db, opts) {
         title: 'Bot started a ticket',
         body: isPersonalTicket(picked.data)
           ? `${bundle.bot.displayName || botId} started a personal ticket`
-          : `${bundle.bot.displayName || botId} started ${picked.data.key}`,
+          : (picked.data.nextUp
+            ? `${bundle.bot.displayName || botId} started '${picked.data.title}'`
+            : `${bundle.bot.displayName || botId} started ${picked.data.key}`),
         payload: { attempt: attemptNumber, branch }, nowMs,
         notificationSettings: bundle.ws.notificationSettings || settings.notifications,
       }));
@@ -454,10 +459,24 @@ async function claimInternal(db, opts) {
 }
 
 async function wakeAssigned(db, opts, result) {
+  if (result && result.ticketId) {
+    try {
+      const ticketSnap = await db.doc(P.ticket(opts.workspaceId, result.ticketId)).get();
+      result.projectProfile = await require('./profile').profileForTicket(db, opts.workspaceId, ticketSnap.exists ? ticketSnap.data() : null);
+    } catch (e) { result.projectProfile = null; }
+  }
   try {
-    const wake = require('./wake');
-    await wake.notifyAssignment(db, {
-      workspaceId: opts.workspaceId, botId: opts.botId, ticketId: result && result.ticketId, nowMs: opts.nowMs || Date.now(),
+    const inbox = require('./inbox');
+    const ticketId = result && result.ticketId;
+    const attempt = (result && result.attempt) || 1;
+    await inbox.enqueue(db, {
+      workspaceId: opts.workspaceId, botId: opts.botId,
+      eventId: `${opts.workspaceId}_${ticketId}_work_${attempt}`,
+      type: 'work.assigned', ticketId,
+      title: 'New work assigned',
+      body: 'A ticket was assigned to this bot',
+      payload: { attempt },
+      nowMs: opts.nowMs || Date.now(),
     });
   } catch (e) { /* wake stays best-effort so a down bot URL cannot undo a claim */ }
   return result;
@@ -583,7 +602,14 @@ async function heartbeat(db, { workspaceId, botId, leaseId, attempt, fencingToke
     const minInterval = (settings.heartbeatMinIntervalSec || 300) * 1000;
     const last = toMs(status.lastHeartbeatAt) || 0;
     if (nowMs - last < minInterval) {
-      return { renewed: false, leaseExpiresAt: new Date(toMs(status.leaseExpiresAt)).toISOString(), throttled: true };
+      const pause = require('./pause');
+      const state = await pause.pauseState(db, workspaceId, botId);
+      return { renewed: false, leaseExpiresAt: new Date(toMs(status.leaseExpiresAt)).toISOString(), throttled: true, stop: !!state.paused, pauseReason: state.reason };
+    }
+    const pause = require('./pause');
+    const state = await pause.pauseState(db, workspaceId, botId);
+    if (state.paused) {
+      return { renewed: false, leaseExpiresAt: new Date(toMs(status.leaseExpiresAt)).toISOString(), throttled: false, stop: true, pauseReason: state.reason };
     }
     const maxUntil = toMs(status.leaseMaxUntil);
     const nextExp = Math.min(nowMs + leaseMsOf(settings), maxUntil || (nowMs + leaseMsOf(settings)));
@@ -594,7 +620,7 @@ async function heartbeat(db, { workspaceId, botId, leaseId, attempt, fencingToke
     }, { merge: true });
     tx.set(db.doc(P.lease(workspaceId, leaseId)), { expiresAt: new Date(nextExp), updatedAt: new Date(nowMs) }, { merge: true });
     tx.set(db.doc(P.leaseSecret(leaseId)), { expiresAt: new Date(nextExp) }, { merge: true });
-    return { renewed: true, leaseExpiresAt: new Date(nextExp).toISOString(), throttled: false };
+    return { renewed: true, leaseExpiresAt: new Date(nextExp).toISOString(), throttled: false, stop: false, pauseReason: null };
   });
 }
 
@@ -613,7 +639,73 @@ async function assertLease(db, { workspaceId, botId, ticketId, leaseId, attempt,
   return { ok: true, ticketId, leaseId, attempt };
 }
 
-async function releaseLease(db, { workspaceId, botId, leaseId, attempt, fencingToken, idempotencyKey, handoff, nowMs = Date.now() }) {
+async function checkpoint(db, { workspaceId, botId, ticketId, leaseId, attempt, fencingToken, done, next, lastCommit = null, openQuestions = '', branch = null, nowMs = Date.now() }) {
+  await assertLease(db, { workspaceId, botId, ticketId, leaseId, attempt, fencingToken, nowMs });
+  if (!done || !next) throw err(400, 'CHECKPOINT_REQUIRED', 'Checkpoint requires done and next');
+  const ticketSnap = await db.doc(P.ticket(workspaceId, ticketId)).get();
+  const ticket = ticketSnap.exists ? ticketSnap.data() : {};
+  const record = {
+    done: String(done).slice(0, 2000),
+    next: String(next).slice(0, 2000),
+    lastCommit: lastCommit ? String(lastCommit).slice(0, 80) : null,
+    openQuestions: String(openQuestions || '').slice(0, 2000),
+    branch: branch || (ticket.attempt && ticket.attempt.branch) || null,
+    botId, attempt, createdAt: new Date(nowMs),
+  };
+  const ref = db.collection(P.checkpoints(workspaceId, ticketId)).doc();
+  await ref.set(record);
+  await db.doc(P.botStatus(workspaceId, botId)).set({ lastProgressAt: new Date(nowMs), updatedAt: new Date(nowMs) }, { merge: true });
+  await db.doc(P.ticket(workspaceId, ticketId)).set({
+    lastCheckpoint: { id: ref.id, ...record },
+    previousBranch: record.branch,
+    previousCommit: record.lastCommit,
+    updatedAt: new Date(nowMs),
+  }, { merge: true });
+  return { checkpointId: ref.id, ...record, released: false };
+}
+
+async function resumeTicket(db, { workspaceId, botId, ticketId = null, nowMs = Date.now() }) {
+  const statusSnap = await db.doc(P.botStatus(workspaceId, botId)).get();
+  if (!statusSnap.exists) throw err(404, 'BOT_NOT_FOUND', 'Bot status missing');
+  const status = await resolveBotStatus(db, workspaceId, botId, statusSnap.data());
+  const heldId = status.activeTicketId;
+  if (!heldId) throw err(409, 'NO_TICKET', 'This bot has no ticket to resume');
+  if (ticketId && ticketId !== heldId) throw err(409, 'LEASE_MISMATCH', 'Bot does not hold this ticket');
+  if (leaseExpired(status, nowMs)) throw err(409, 'LEASE_EXPIRED', 'Lease expired');
+  const fencingToken = newFencingToken();
+  const leaseId = status.leaseId;
+  await db.doc(P.leaseSecret(leaseId)).set({ fencingTokenHash: hashToken(fencingToken), updatedAt: new Date(nowMs) }, { merge: true });
+  const ticketSnap = await db.doc(P.ticket(workspaceId, heldId)).get();
+  const ticket = ticketSnap.exists ? { id: ticketSnap.id, ...ticketSnap.data() } : null;
+  const [checkpointSnap, handoffSnap, reviewSnap] = await Promise.all([
+    db.collection(P.checkpoints(workspaceId, heldId)).get(),
+    db.collection(P.handoffs(workspaceId, heldId)).get(),
+    db.collection(P.reviews(workspaceId, heldId)).get(),
+  ]);
+  let artifacts = [];
+  try {
+    const attachments = require('./attachments');
+    const listed = await attachments.listScreenshots(db, { workspaceId, ticketId: heldId, caller: { type: 'bot', id: botId } });
+    artifacts = listed.attachments || [];
+  } catch (e) { artifacts = []; }
+  const checkpoints = checkpointSnap.docs.map((d) => ({ id: d.id, ...d.data() }))
+    .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+  const last = checkpoints.length ? checkpoints[checkpoints.length - 1] : (ticket && ticket.lastCheckpoint) || null;
+  return {
+    ticket,
+    checkpoints,
+    comments: handoffSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
+    reviews: reviewSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
+    artifacts,
+    leaseId,
+    attempt: ticket && ticket.attempt ? ticket.attempt.number : status.attempt || null,
+    fencingToken,
+    previousBranch: (last && last.branch) || (ticket && ticket.previousBranch) || (ticket && ticket.attempt && ticket.attempt.branch) || null,
+    previousCommit: (last && last.lastCommit) || (ticket && ticket.previousCommit) || null,
+  };
+}
+
+async function releaseLease(db, { workspaceId, botId, leaseId, attempt, fencingToken, idempotencyKey, handoff, nowMs = Date.now(), nextStatus = null }) {
   await requireIdempotency(idempotencyKey);
   if (!handoff || !handoff.done || !handoff.next) throw err(400, 'HANDOFF_REQUIRED', 'Release requires a handoff note with done and next');
   const hash = payloadHash({ workspaceId, botId, leaseId, attempt, handoff });
@@ -638,7 +730,7 @@ async function releaseLease(db, { workspaceId, botId, leaseId, attempt, fencingT
     });
     releaseLeaseInTx(tx, db, {
       workspaceId, botId, status, ticketSnap, pools, nowMs, reason: 'released',
-      markInterrupted: false, blockTicket: false, notifyOwner: false, ws: wsSnap.data(),
+      markInterrupted: false, blockTicket: false, notifyOwner: false, ws: wsSnap.data(), nextStatus,
     });
     const settings = settingsOf(wsSnap.exists ? wsSnap.data() : {});
     if (settings.notifications ? settings.notifications.completeAlerts !== false : true) {
@@ -691,7 +783,23 @@ async function expireLease(db, { workspaceId, botId, nowMs = Date.now() }) {
       workspaceId, botId, status, ticketSnap, pools, nowMs, reason: 'lease expired',
       markInterrupted: true, blockTicket: urgent || failures >= 2, notifyOwner: true, ws: wsSnap.data(),
     });
-    return { expired: true, ticketId: status.activeTicketId, blocked: urgent || failures >= 2 };
+    return { expired: true, ticketId: status.activeTicketId, blocked: urgent || failures >= 2, attempt: status.attempt || null };
+  }).then(async (result) => {
+    if (result && result.expired && result.ticketId) {
+      try {
+        const inbox = require('./inbox');
+        await inbox.enqueue(db, {
+          workspaceId, botId,
+          eventId: `${workspaceId}_${result.ticketId}_expired_${botId}`,
+          type: 'claim.expired', ticketId: result.ticketId,
+          title: 'Claim expired',
+          body: 'The lease on this ticket expired',
+          payload: { blocked: !!result.blocked },
+          nowMs,
+        });
+      } catch (e) { /* inbox stays best-effort after expiry */ }
+    }
+    return result;
   });
 }
 
@@ -727,6 +835,6 @@ async function forceRelease(db, { workspaceId, botId, nowMs = Date.now(), reason
 }
 
 module.exports = {
-  claimNext, claimTicket, assignTicket, reassignLiveTicket, heartbeat, releaseLease, expireLease, sweepExpired, forceRelease,
-  assertLease, leaseExpired, payloadHash, PRIORITY_RANK, sortTickets, resolveBotStatus, PERSONAL_MARKER,
+  claimNext, claimTicket, assignTicket, reassignLiveTicket, heartbeat, checkpoint, resumeTicket, releaseLease, expireLease, sweepExpired, forceRelease,
+  assertLease, assertLeaseInTx, releaseLeaseInTx, leaseExpired, payloadHash, PRIORITY_RANK, sortTickets, resolveBotStatus, PERSONAL_MARKER,
 };

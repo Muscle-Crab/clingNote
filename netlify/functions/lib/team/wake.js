@@ -278,8 +278,105 @@ async function markWakeFailed(db, jobRef, row, error, nowMs, exhausted) {
   });
 }
 
+async function notifyInbox(db, { workspaceId, botId, event, nowMs = Date.now() }) {
+  if (!botId || !event) return { skipped: true };
+  try {
+    const pause = require('./pause');
+    const state = await pause.pauseState(db, workspaceId, botId);
+    if (state.paused) return { skipped: true, reason: 'paused' };
+  } catch (e) { /* pause check stays best-effort before wake */ }
+  const botSnap = await db.doc(P.member(workspaceId, botId)).get();
+  if (!botSnap.exists || botSnap.data().type !== 'bot') return { skipped: true };
+  const wakeUrl = botSnap.data().wakeUrl;
+  if (!wakeUrl) return { skipped: true, reason: 'no-wake-url' };
+  const secret = await loadSecret(db, botId, nowMs);
+  let title = event.title;
+  let priority = (event.payload && event.payload.priority) || 'normal';
+  if (event.ticketId) {
+    const ticketSnap = await db.doc(P.ticket(workspaceId, event.ticketId)).get();
+    if (ticketSnap.exists) {
+      title = ticketSnap.data().title || title;
+      priority = ticketSnap.data().priority || priority;
+    }
+  }
+  const payload = {
+    type: event.type,
+    eventId: event.eventId,
+    ticketId: event.ticketId || null,
+    title,
+    priority,
+    claimLink: event.ticketId ? claimLink(event.ticketId) : null,
+  };
+  let result;
+  try {
+    await assertWakeUrl(wakeUrl);
+    result = await deliverWithRetry(wakeUrl, secret, payload);
+  } catch (e) {
+    result = { ok: false, attempts: 1, error: e.message || 'wake URL rejected' };
+  }
+  if (!result.ok) {
+    const attempts = result.attempts || RETRY_DELAYS_MS.length;
+    const exhausted = attempts >= MAX_WAKE_ATTEMPTS;
+    const jobRef = db.doc(`${P.COL.wakeJobs}/${workspaceId}_${botId}_${event.eventId}`);
+    await jobRef.set({
+      workspaceId, botId, ticketId: event.ticketId || event.eventId, wakeUrl, payload,
+      status: exhausted ? 'failed' : 'pending', attempts, lastError: result.error,
+      createdAt: new Date(nowMs), updatedAt: new Date(nowMs),
+    });
+  }
+  return result;
+}
+
+async function getWakeSecret(db, { workspaceId, uid, botId, nowMs = Date.now() }) {
+  const member = await loadHuman(db, workspaceId, uid);
+  if (!member || member.role !== 'owner') throw err(403, 'FORBIDDEN', 'Only the owner can read a wake signing secret');
+  const bot = await db.doc(P.member(workspaceId, botId)).get();
+  if (!bot.exists || bot.data().type !== 'bot') throw err(404, 'BOT_NOT_FOUND', 'Bot not found');
+  const secret = await loadSecret(db, botId, nowMs);
+  return { botId, secret };
+}
+
+async function pausedWake(db, workspaceId, botId) {
+  const pause = require('./pause');
+  const state = await pause.pauseState(db, workspaceId, botId);
+  return state.paused ? { skipped: true, reason: 'paused' } : null;
+}
+
+async function notifyMention(db, { workspaceId, botId, ticketId, nowMs = Date.now(), reason = 'mention' }) {
+  if (!botId) return { skipped: true };
+  const held = await pausedWake(db, workspaceId, botId);
+  if (held) return held;
+  const botSnap = await db.doc(P.member(workspaceId, botId)).get();
+  if (!botSnap.exists || botSnap.data().type !== 'bot') return { skipped: true };
+  const wakeUrl = botSnap.data().wakeUrl;
+  if (!wakeUrl) return { skipped: true, reason: 'no-wake-url' };
+  const secret = await loadSecret(db, botId, nowMs);
+  const base = await ticketPayload(db, workspaceId, ticketId);
+  const payload = { ...base, type: reason === 'handoff' ? 'handoff' : reason === 'help' ? 'help' : 'mention' };
+  let result;
+  try {
+    await assertWakeUrl(wakeUrl);
+    result = await deliverWithRetry(wakeUrl, secret, payload);
+  } catch (e) {
+    result = { ok: false, attempts: 1, error: e.message || 'wake URL rejected' };
+  }
+  if (!result.ok) {
+    const attempts = result.attempts || RETRY_DELAYS_MS.length;
+    const exhausted = attempts >= MAX_WAKE_ATTEMPTS;
+    const jobRef = db.doc(`${P.COL.wakeJobs}/${workspaceId}_${botId}_${ticketId || 'mention'}_${nowMs}`);
+    await jobRef.set({
+      workspaceId, botId, ticketId: ticketId || 'mention', wakeUrl, payload,
+      status: exhausted ? 'failed' : 'pending', attempts, lastError: result.error,
+      createdAt: new Date(nowMs), updatedAt: new Date(nowMs),
+    });
+  }
+  return result;
+}
+
 async function notifyAssignment(db, { workspaceId, botId, ticketId, nowMs = Date.now(), test = false }) {
   if (!botId) return { skipped: true };
+  const held = await pausedWake(db, workspaceId, botId);
+  if (held) return held;
   const botSnap = await db.doc(P.member(workspaceId, botId)).get();
   if (!botSnap.exists || botSnap.data().type !== 'bot') return { skipped: true };
   const wakeUrl = botSnap.data().wakeUrl;
@@ -348,6 +445,8 @@ async function retryPending(db, nowMs = Date.now()) {
   for (const doc of snap.docs) {
     const row = doc.data();
     const attempts = Number(row.attempts || 0);
+    const held = await pausedWake(db, row.workspaceId, row.botId);
+    if (held) continue;
     if (attempts >= MAX_WAKE_ATTEMPTS) {
       await markWakeFailed(db, doc.ref, { ...row, attempts }, row.lastError || 'wake retries exhausted', nowMs, true);
       failed += 1;
@@ -376,6 +475,6 @@ async function retryPending(db, nowMs = Date.now()) {
 
 module.exports = {
   RETRY_DELAYS_MS, MAX_WAKE_ATTEMPTS, WAKE_TIMEOUT_MS,
-  assertWakeUrl, isBlockedAddress, setLookup, signBody, claimLink, notifyAssignment, resolvePinnedWake, pinnedLookup,
-  setWakeUrl, testWake, retryPending,
+  assertWakeUrl, isBlockedAddress, setLookup, signBody, claimLink, notifyAssignment, notifyMention, notifyInbox, resolvePinnedWake, pinnedLookup,
+  setWakeUrl, testWake, retryPending, getWakeSecret, loadSecret,
 };

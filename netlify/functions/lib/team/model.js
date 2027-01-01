@@ -2,6 +2,7 @@
 const P = require('./paths');
 const { DEFAULTS, PILOT, pilotRepository } = require('./defaults');
 const { lookForNewBot } = require('./avatars');
+const { normalizeProjectFields } = require('./project');
 
 const err = (status, code, message) => Object.assign(new Error(message), { status, code });
 const nowDate = (nowMs) => new Date(nowMs);
@@ -92,7 +93,9 @@ async function createProject(db, { workspaceId, projectId, key, name, repository
   const now = nowDate(nowMs);
   const doc = {
     key, name: name || key, counter: 0, repositories: repository ? [repository] : [],
-    targetBranch, mergePolicy: 'risky-only', createdAt: now, updatedAt: now, version: 1,
+    links: repository && /^https:\/\//.test(repository) ? [{ kind: 'repo', url: repository }] : [],
+    targetBranch, defaultBranch: targetBranch, setupCommand: '', testCommand: '', conventions: '',
+    mergePolicy: 'risky-only', createdAt: now, updatedAt: now, version: 1,
   };
   await db.doc(P.project(workspaceId, projectId)).set(doc);
   return doc;
@@ -105,12 +108,17 @@ async function createTicket(db, { workspaceId, ticketId, projectId, fields, nowM
   if (!projectSnap.exists) throw err(404, 'NOT_FOUND', 'Project not found');
   const counter = (projectSnap.data().counter || 0) + 1;
   const key = fields.key || `${projectSnap.data().key}-${counter}`;
+  const projectFields = normalizeProjectFields(fields);
   const ticket = {
     projectId, key, kind: fields.kind || 'code', title: fields.title || key,
     description: fields.description || '',
     goal: fields.goal || '', acceptanceCriteria: fields.acceptanceCriteria || [],
     outOfScope: fields.outOfScope || '', stopIf: fields.stopIf || '',
-    repo: fields.repo || (projectSnap.data().repositories || [])[0] || '',
+    repo: projectFields.repo,
+    project: projectFields.project,
+    projectLinks: projectFields.projectLinks,
+    category: fields.category === 'personal' || (fields.labels || []).includes('personal') ? 'personal' : 'work',
+    notes: fields.notes || '',
     targetBranch: fields.targetBranch || projectSnap.data().targetBranch || 'main',
     proofRequired: fields.proofRequired || '', priority: fields.priority || 'normal',
     labels: fields.labels || [], reporterId: fields.reporterId, assigneeBotId: fields.assigneeBotId || null,

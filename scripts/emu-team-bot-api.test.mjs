@@ -28,10 +28,10 @@ const ticket = await dispatch(db, owner, {
 const issued = await dispatch(db, owner, { action: 'issueKey', workspaceId: ws, botId: 'bot_crabby' });
 const auth = await botApi.authenticate(db, issued.token);
 
-await step('GET /me returns Crabby and the default repo', async () => {
+await step('GET /me returns Crabby and no required default repo', async () => {
   const me = await botApi.route(db, auth, { method: 'GET', path: '/me', headers: {} });
   if (me.name !== 'Crabby') throw new Error('expected Crabby, got ' + me.name);
-  if (me.repository !== 'Muscle-Crab/clingNote') throw new Error('repo ' + me.repository);
+  if (me.repository) throw new Error('repo should be optional, got ' + me.repository);
 });
 
 await step('Crabby claims, reads current ticket, hands off', async () => {
@@ -41,11 +41,16 @@ await step('Crabby claims, reads current ticket, hands off', async () => {
   if (claimed.ticketId !== ticket.ticketId) throw new Error('claimed wrong ticket');
   const current = await botApi.route(db, auth, { method: 'GET', path: '/me/current-ticket', headers: {} });
   if (!current.ticket || current.ticket.id !== ticket.ticketId) throw new Error('current ticket missing');
-  await botApi.route(db, auth, {
-    method: 'POST', path: `/tickets/${ticket.ticketId}`,
-    body: { leaseId: claimed.leaseId, attempt: claimed.attempt, fencingToken: claimed.fencingToken, patch: { goal: 'Claim me and hand off' } },
-    headers: {},
-  });
+  try {
+    await botApi.route(db, auth, {
+      method: 'POST', path: `/tickets/${ticket.ticketId}`,
+      body: { leaseId: claimed.leaseId, attempt: claimed.attempt, fencingToken: claimed.fencingToken, patch: { goal: 'Claim me and hand off' } },
+      headers: {},
+    });
+    throw new Error('bot rewrote the owner goal');
+  } catch (e) {
+    if (e.code !== 'REQUIREMENTS_READONLY') throw e;
+  }
   const released = await botApi.route(db, auth, {
     method: 'POST', path: '/handoff',
     body: { leaseId: claimed.leaseId, attempt: claimed.attempt, fencingToken: claimed.fencingToken, handoff: { done: 'Updated goal', next: 'Owner review', blockers: '' } },

@@ -23,6 +23,7 @@ const project = (w, id) => `${projects(w)}/${id}`;
 const tickets = (w) => `${workspace(w)}/tickets`;
 const ticket = (w, id) => `${tickets(w)}/${id}`;
 const handoffs = (w, t) => `${ticket(w, t)}/handoffs`;
+const checkpoints = (w, t) => `${ticket(w, t)}/checkpoints`;
 const reviews = (w, t) => `${ticket(w, t)}/reviews`;
 const review = (w, t, id) => `${reviews(w, t)}/${id}`;
 const botStatusCol = (w) => `${workspace(w)}/botStatus`;
@@ -52,7 +53,7 @@ const outbox = (id) => `${COL.outbox}/${id}`;
 const digest = (id) => `${COL.digests}/${id}`;
 
 module.exports = {
-  COL, workspace, members, member, projects, project, tickets, ticket, handoffs,
+  COL, workspace, members, member, projects, project, tickets, ticket, handoffs, checkpoints,
   botStatusCol, botStatus, pools, pool, leases, lease, userWorkspace, leaseSecret,
   apiKey, oauthClient, oauthCode, pairing, invite, idempotency, outbox, digest, auditCol, audit, botWorkSecret,
   prs, pr, githubToken, channels, channel, messages, reviews, review,

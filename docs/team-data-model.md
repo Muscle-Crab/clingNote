@@ -52,7 +52,7 @@ Implemented in `netlify/functions/lib/team/claims.js`.
 8. Worker writes must present the current attempt and fencing token. Expired or revoked leases are rejected even before a sweep runs.
 9. Lease expiry returns the ticket to Ready with `interrupted`. Urgent tickets, or a second failure, become Blocked.
 
-Pilot defaults: one bot named Crabby, repository `Muscle-Crab/clingNote` until Dalton chooses another (`TEAM_PILOT_REPO` or the workspace `pilot.repository` field), owner merge approval off unless the workspace turns it on, daily digest plus urgent pings. Start and finish alerts are pending immediately; other non-urgent events wait for the digest. Heartbeats never notify. Delivery stays off unless `TEAM_NOTIFY_SEND=1`, and CI never sends. Push uses the existing OneSignal setup. ClingNote has no email service.
+Pilot defaults: one bot named Crabby, no required repository, owner merge approval off unless the workspace turns it on, daily digest plus urgent pings. Tickets may name any project, or none, and may link any https repo, doc, or App Store page. Start and finish alerts are pending immediately; other non-urgent events wait for the digest. Heartbeats never notify. Delivery stays off unless `TEAM_NOTIFY_SEND=1`, and CI never sends. When several pending alerts are waiting for the same owner, they go out as one push. Push uses the existing OneSignal setup and links to `TEAM_APP_URL` plus `/team`. OneSignal web push is still restricted to clingnote.com until Dalton approves adding clingnote.netlify.app. ClingNote has no email service.
 
 ## Owner decisions recorded in settings
 
@@ -60,7 +60,7 @@ Pilot defaults: one bot named Crabby, repository `Muscle-Crab/clingNote` until D
 - `balanceByAccount: true`
 - `mergeApproval: false` (owner approval before merge is optional and off by default; a submitted ticket or PR can merge after the single reviewer bot approves)
 - Pilot bot: Crabby
-- Pilot repository default: `Muscle-Crab/clingNote` (easy to change; final repo still undecided)
+- Workspace repository: optional. Tickets are project-agnostic.
 - Notifications: `digest-plus-urgent`
 
 ## Must-do app lock
@@ -84,6 +84,16 @@ A photo or screenshot of notes can be extracted into draft tasks when `OPENAI_AP
 Already built before this slice: human roles owner/admin/member/viewer, bot roles worker/reviewer/viewer, review cap, ticket fields including parent and child ids, ranked claim order, and the All/Important/Blocked/Assigned filters.
 
 This slice adds owner role changes, bot-to-bot handoff with notes, owner reassignment of live work, child-ticket linking, backlog rank controls, an urgent filter, a compact owner dashboard, and a handoff-to-review automation that still respects the review cap.
+
+Owner activity: `listActivity` is owner-only. It returns audit events in time order and drops personal tickets and DMs. The ticket detail sheet shows that history. `/team` refreshes while the page is visible. Push links use `TEAM_APP_URL` (default `https://clingnote.netlify.app`) plus `/team`.
+
+Tickets are not GitHub-only. A ticket never requires a repo or PR. Every ticket has `category` `personal` or `work` (bot tickets default to `work`). An optional free-text `notes` field is allowed.
+
+Board moves are owner-only. Dragging a Ready or Backlog ticket into In Progress starts it on the preassigned bot, or on an idle bot in the least-loaded account, through the claim transaction. If every bot is busy, the ticket returns to Ready flagged `Next up, all bots busy` and a wake event is not required until a bot is free. A successful start writes a bot wake event to the outbox.
+
+Account deletion: deleting the owner archives the workspace, releases bot claims, deletes bot keys, removes private screenshots, and anonymizes the owner membership and activity. Deleting a member disables and anonymizes that membership and their activity, and leaves the workspace in place.
+
+Owner Home: `ownerHome` is owner-only. Home keeps the day picker, lock card, progress, and today's tasks, and adds each bot's ticket and status, reviews and test results, screenshots, PRs, and activity. Non-owner Home stays unchanged.
 
 ## Tests
 

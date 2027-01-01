@@ -34,10 +34,12 @@
           <span v-if="isOwner" class="tm-wake">
             <input :value="bot.member.wakeUrl || ''" :data-test="'bot-wake-url-' + bot.id" maxlength="240" placeholder="Wake URL" @change="saveWake(bot.id, $event.target.value)" />
             <button type="button" class="tm-mini" :data-test="'bot-wake-test-' + bot.id" :disabled="busy" @click="testWake(bot.id)">Test wake</button>
+            <button type="button" class="tm-mini" :data-test="'bot-wake-secret-' + bot.id" :disabled="busy || demo" @click="showWakeSecret(bot.id)">Signing secret</button>
           </span>
         </div>
       </div>
       <p v-if="issuedKey" class="tm-key" data-test="team-issued-key">New key {{ issuedKey.prefix }}… shown once: {{ issuedKey.token }}</p>
+      <p v-if="isOwner && wakeSecret" class="tm-key" data-test="team-wake-secret">Wake signing secret: {{ wakeSecret }}</p>
       <p class="tm-muted" data-test="team-dashboard">Open {{ (board.dashboard && board.dashboard.open) || 0 }} · Review {{ (board.dashboard && board.dashboard.review) || 0 }} · Blocked {{ (board.dashboard && board.dashboard.blocked) || 0 }}</p>
       <div class="tm-tools">
         <button type="button" class="tm-btn" data-test="team-new" :disabled="busy" @click="creating = true">New ticket</button>
@@ -50,10 +52,12 @@
             <option value="blocked">Blocked</option>
             <option value="mine">Assigned</option>
             <option value="urgent">Urgent</option>
+            <option value="personal">Personal</option>
+            <option value="work">Work</option>
           </select>
         </label>
-        <label class="tm-filter tm-filter--repo">Repo
-          <input v-model="pilotRepo" data-test="team-repo" maxlength="120" />
+        <label v-if="isOwner" class="tm-filter tm-filter--repo">Default repo
+          <input v-model="pilotRepo" data-test="team-repo" maxlength="240" placeholder="Optional" />
           <button type="button" class="tm-mini" data-test="team-repo-save" :disabled="busy || demo" @click="saveRepo">Save</button>
         </label>
         <label v-if="board.me && board.me.role === 'owner'" class="tm-filter">
@@ -77,17 +81,25 @@
         </p>
       </div>
       <div class="tm-board" data-test="team-board">
-        <section v-for="col in columns" :key="col.id" class="tm-col" :data-test="'team-col-' + col.id">
+        <section v-for="col in columns" :key="col.id" class="tm-col" :data-test="'team-col-' + col.id" @dragover.prevent @drop.prevent="dropOn(col.id)">
           <h2>{{ col.label }} <small>{{ ticketsIn(col.id).length }}</small></h2>
-          <button v-for="t in ticketsIn(col.id)" :key="t.id" type="button" class="tm-card" :data-test="'ticket-' + t.id" @click="open(t)">
+          <button v-for="t in ticketsIn(col.id)" :key="t.id" type="button" class="tm-card" :data-test="'ticket-' + t.id" :draggable="canDrag" @click="open(t)" @dragstart="dragId = t.id" @pointerdown="pressStart(t, $event)" @pointerup="pressEnd" @pointercancel="pressEnd">
             <span class="tm-card-key">{{ t.key }}</span>
             <span class="tm-card-title">{{ t.title }}</span>
             <span class="tm-card-meta">
               <em v-if="t.important">Important</em>
               <em v-if="t.blocked">Blocked</em>
+              <em v-if="t.nextUp">Next up, all bots busy</em>
               <em>{{ t.priority }}</em>
               <AssigneeChip :ticket="t" :members="board.members" :test-id="'ticket-chip-' + t.id" />
               <small v-if="botAccount(t.assigneeBotId)" class="tm-acct" :data-test="'ticket-account-' + t.id">{{ botAccount(t.assigneeBotId) }}</small>
+              <em>{{ t.category === 'personal' ? 'Personal' : 'Work' }}</em>
+            </span>
+            <span v-if="canDrag" class="tm-move" @click.stop>
+              <button type="button" class="tm-mini" :data-test="'ticket-move-' + t.id" @click="moveMenuId = moveMenuId === t.id ? '' : t.id">Move to</button>
+              <span v-if="moveMenuId === t.id" class="tm-move-menu" data-test="ticket-move-menu">
+                <button v-for="dest in columns.filter((c) => c.id !== t.status)" :key="dest.id" type="button" class="tm-mini" @click="moveTicketTo(t, dest.id)">{{ dest.label }}</button>
+              </span>
             </span>
           </button>
         </section>
@@ -107,7 +119,12 @@
           <select v-model="form.priority"><option>urgent</option><option>high</option><option selected>normal</option><option>low</option></select>
         </label>
         <label class="tm-check"><input v-model="form.important" type="checkbox" /> Important</label>
-        <label>Repo <input v-model="form.repo" /></label>
+        <label>Category
+          <select v-model="form.category" data-test="team-new-category"><option value="work">Work</option><option value="personal">Personal</option></select>
+        </label>
+        <label>Notes <input v-model="form.notes" maxlength="2000" data-test="team-new-notes" placeholder="Optional notes" /></label>
+        <label>Project <input v-model="form.project" data-test="team-new-project" maxlength="80" placeholder="Optional" /></label>
+        <label>Link <input v-model="form.projectLink" data-test="team-new-link" maxlength="500" placeholder="Optional https repo, doc, or App Store URL" /></label>
         <div class="tm-row">
           <button type="button" class="tm-mini" @click="creating = false">Cancel</button>
           <button type="submit" class="tm-btn" data-test="team-new-save" :disabled="busy || demo">Save</button>
@@ -129,7 +146,10 @@
         <ul><li v-for="(c, i) in selected.acceptanceCriteria || []" :key="i">{{ c }}</li></ul>
         <p class="tm-muted">Out of scope: {{ selected.outOfScope || '—' }}</p>
         <p class="tm-muted">Stop if: {{ selected.stopIf || '—' }}</p>
-        <p class="tm-muted">Repo: {{ selected.repo || '—' }} · rank {{ selected.rank || 0 }}</p>
+        <p class="tm-muted">Project: {{ selected.project || '—' }} · rank {{ selected.rank || 0 }}</p>
+        <p v-if="selected.projectLinks && selected.projectLinks.length" class="tm-muted" data-test="ticket-project-links">
+          <a v-for="link in selected.projectLinks" :key="link.url" :href="link.url" target="_blank" rel="noopener noreferrer">{{ link.url }}</a>
+        </p>
         <p v-if="selected.childIds && selected.childIds.length" class="tm-muted">Children: {{ selected.childIds.join(', ') }}</p>
         <p v-if="selectedPr && prHref(selectedPr)" class="tm-muted" data-test="ticket-pr">PR: <a :href="prHref(selectedPr)" target="_blank" rel="noopener noreferrer">{{ selectedPr.repo }}#{{ selectedPr.number }}</a> · {{ selectedPr.reviewStatus }}<span v-if="selectedPr.risky"> · risky</span></p>
         <div v-if="screenshots.length" class="tm-shots" data-test="ticket-screenshots">
@@ -146,6 +166,7 @@
           <button type="button" class="tm-btn" data-test="ticket-approve" :disabled="busy || demo" @click="approve">Approve</button>
           <button type="button" class="tm-mini" data-test="ticket-changes" :disabled="busy || demo" @click="changes">Request changes</button>
         </div>
+        <p v-for="ev in selectedActivity" :key="ev.id" class="tm-muted" data-test="ticket-activity">{{ ev.actorName }} · {{ ev.action }}</p>
         <button type="button" class="tm-mini" @click="openMessages('ticket_' + selected.id)">Ticket chat</button>
         <button type="button" class="tm-mini" @click="selected = null">Close</button>
       </div>
@@ -188,7 +209,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, onBeforeUnmount, reactive, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { teamApi } from '@/composables/useTeam';
 import { TEAM_DEMO } from '@/utils/teamDemo';
@@ -208,13 +229,15 @@ const creating = ref(false);
 const selected = ref(null);
 const selectedPr = ref(null);
 const screenshots = ref([]);
-const form = reactive({ title: '', description: '', goal: '', acceptance: '', outOfScope: '', stopIf: '', priority: 'normal', important: false, repo: 'Muscle-Crab/clingNote' });
+const form = reactive({ title: '', description: '', goal: '', acceptance: '', outOfScope: '', stopIf: '', priority: 'normal', important: false, project: '', projectLink: '', category: 'work', notes: '' });
+const selectedActivity = ref([]);
+let refreshTimer = null;
 const shapes = SHAPES;
 const colors = COLORS;
 const isOwner = computed(() => board.value.me && board.value.me.role === 'owner');
 const canManageKeys = computed(() => board.value.me && (board.value.me.role === 'owner' || board.value.me.role === 'admin'));
 const lightTheme = ref(typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme') === 'light');
-const pilotRepo = ref('Muscle-Crab/clingNote');
+const pilotRepo = ref('');
 const chatOpen = ref(false);
 const chat = ref([]);
 const chatText = ref('');
@@ -265,13 +288,15 @@ const ticketsIn = (status) => (board.value.tickets || []).filter((t) => {
   if (filter.value === 'blocked') return !!t.blocked;
   if (filter.value === 'mine') return !!t.assigneeBotId;
   if (filter.value === 'urgent') return t.priority === 'urgent';
+  if (filter.value === 'personal') return t.category === 'personal';
+  if (filter.value === 'work') return (t.category || 'work') === 'work';
   return true;
 }).sort((a, b) => (a.rank || 0) - (b.rank || 0));
 
 const applyBoard = (data) => {
   board.value = data;
   workspaceId.value = data.workspace && data.workspace.id;
-  pilotRepo.value = (data.workspace && data.workspace.pilot && data.workspace.pilot.repository) || 'Muscle-Crab/clingNote';
+  pilotRepo.value = (data.workspace && data.workspace.pilot && data.workspace.pilot.repository) || '';
 };
 const load = async () => {
   error.value = '';
@@ -301,6 +326,11 @@ const addTrusted = () => run(async () => {
 });
 const removeTrusted = (accountId) => run(() => teamApi('removeTrustedAccount', { workspaceId: workspaceId.value, accountId }));
 const saveWake = (botId, wakeUrl) => run(() => teamApi('setWakeUrl', { workspaceId: workspaceId.value, botId, wakeUrl }));
+const wakeSecret = ref('');
+const showWakeSecret = (botId) => run(async () => {
+  const row = await teamApi('getWakeSecret', { workspaceId: workspaceId.value, botId });
+  wakeSecret.value = row.secret || '';
+});
 const testWake = (botId) => run(() => teamApi('testWake', { workspaceId: workspaceId.value, botId }));
 const openMessages = async (channelId, toId) => {
   chatOpen.value = true;
@@ -370,20 +400,52 @@ const toggleScope = (bot, scope, on) => run(async () => {
 const open = async (t) => {
   selected.value = t;
   selectedPr.value = t.pr || null;
+  selectedActivity.value = [];
   if (demo.value) return;
-  try { const d = await teamApi('ticketDetail', { workspaceId: workspaceId.value, ticketId: t.id }); selected.value = d.ticket; selectedPr.value = d.pr; screenshots.value = d.screenshots || []; } catch (e) { error.value = e.message; }
+  try {
+    const d = await teamApi('ticketDetail', { workspaceId: workspaceId.value, ticketId: t.id });
+    selected.value = d.ticket; selectedPr.value = d.pr; screenshots.value = d.screenshots || [];
+    if (board.value.me && board.value.me.role === 'owner') {
+      const act = await teamApi('listActivity', { workspaceId: workspaceId.value, ticketId: t.id });
+      selectedActivity.value = act.events || [];
+    }
+  } catch (e) { error.value = e.message; }
 };
 const approveMerge = () => run(async () => { await teamApi('approvePrMerge', { workspaceId: workspaceId.value, prId: selectedPr.value.id }); selected.value = null; selectedPr.value = null; });
 const create = () => run(async () => {
   await teamApi('createTicket', { workspaceId: workspaceId.value, fields: {
     title: form.title, description: form.description, goal: form.goal, outOfScope: form.outOfScope, stopIf: form.stopIf, priority: form.priority,
-    important: form.important, repo: form.repo, status: 'backlog',
+    important: form.important, project: form.project, projectLinks: form.projectLink ? [form.projectLink] : [], category: form.category, notes: form.notes, status: 'backlog',
     acceptanceCriteria: form.acceptance.split('\n').map((s) => s.trim()).filter(Boolean),
   } });
   creating.value = false;
-  form.title = ''; form.description = ''; form.goal = ''; form.acceptance = '';
+  form.title = ''; form.description = ''; form.goal = ''; form.acceptance = ''; form.notes = ''; form.project = ''; form.projectLink = ''; form.category = 'work';
 });
 const setLook = (botId, patch) => run(() => teamApi('setBotLook', { workspaceId: workspaceId.value, botId, ...patch }));
+const canDrag = computed(() => board.value.me && board.value.me.role === 'owner');
+const dragId = ref('');
+const moveMenuId = ref('');
+let pressTimer = null;
+const moveTicketTo = (ticket, status) => run(async () => {
+  moveMenuId.value = '';
+  if (demo.value) {
+    ticket.status = status;
+    return;
+  }
+  const result = await teamApi('moveTicket', { workspaceId: workspaceId.value, ticketId: ticket.id, status });
+  if (result && result.nextUp) error.value = result.reason || 'Next up, all bots busy';
+});
+const dropOn = (status) => {
+  const ticket = (board.value.tickets || []).find((t) => t.id === dragId.value);
+  dragId.value = '';
+  if (!ticket || ticket.status === status) return;
+  moveTicketTo(ticket, status);
+};
+const pressStart = (ticket, event) => {
+  if (!canDrag.value || event.pointerType === 'mouse') return;
+  pressTimer = setTimeout(() => { dragId.value = ticket.id; moveMenuId.value = ticket.id; }, 450);
+};
+const pressEnd = () => { if (pressTimer) clearTimeout(pressTimer); pressTimer = null; };
 const move = (status) => run(async () => { await teamApi('moveTicket', { workspaceId: workspaceId.value, ticketId: selected.value.id, status }); selected.value = null; });
 const toggleBlock = () => run(async () => { await teamApi('setBlocked', { workspaceId: workspaceId.value, ticketId: selected.value.id, blocked: !selected.value.blocked, reason: 'Blocked from dashboard' }); selected.value = null; });
 const rankBy = (delta) => run(async () => {
@@ -393,12 +455,23 @@ const rankBy = (delta) => run(async () => {
 const approve = () => run(async () => { await teamApi('approveTicket', { workspaceId: workspaceId.value, ticketId: selected.value.id }); selected.value = null; });
 const changes = () => run(async () => { await teamApi('requestChanges', { workspaceId: workspaceId.value, ticketId: selected.value.id }); selected.value = null; });
 
+const refreshIfVisible = () => {
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+  if (!workspaceId.value || demo.value || busy.value) return;
+  load();
+};
 onMounted(() => {
   const theme = route.query.theme;
   if (theme === 'light' || theme === 'dark') document.documentElement.setAttribute('data-theme', theme);
   lightTheme.value = document.documentElement.getAttribute('data-theme') === 'light';
   if (demo.value && route.query.create === '1') creating.value = true;
   load();
+  refreshTimer = setInterval(refreshIfVisible, 15000);
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', refreshIfVisible);
+});
+onBeforeUnmount(() => {
+  if (refreshTimer) clearInterval(refreshTimer);
+  if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', refreshIfVisible);
 });
 </script>
 
@@ -467,6 +540,8 @@ onMounted(() => {
 .tm-card-title { font-size: 14px; font-weight: 600; }
 .tm-card-meta { display: flex; flex-wrap: wrap; gap: 6px; font-size: 11px; color: #A9B4CC; }
 .tm-card-meta em { font-style: normal; background: #19224A; border-radius: 999px; padding: 1px 6px; }
+.tm-move { display: flex; flex-direction: column; gap: 4px; width: 100%; }
+.tm-move-menu { display: flex; flex-wrap: wrap; gap: 4px; }
 .tm-btn, .tm-mini { border: 0; border-radius: 8px; min-height: 36px; padding: 0 10px; font-weight: 700; cursor: pointer; }
 .tm-btn { background: #3D6FD8; color: #fff; }
 .tm-mini { background: #19224A; color: #E6E9EF; }

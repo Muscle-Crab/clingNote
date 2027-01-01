@@ -9,6 +9,8 @@ const { rolloverMustDos } = require('./taskLock');
 
 async function sweepWorkspace(db, workspaceId, nowMs = Date.now()) {
   const expired = await claims.sweepExpired(db, { workspaceId, nowMs });
+  const review = require('./review');
+  await review.sweepReviewLeases(db, { workspaceId, nowMs });
   const wsSnap = await db.doc(P.workspace(workspaceId)).get();
   if (!wsSnap.exists || wsSnap.data().status !== 'active') return { expired, unclaimed: [] };
   const ws = wsSnap.data();

@@ -50,6 +50,9 @@ async function ensureChannel(db, workspaceId, channelId, meta, nowMs) {
 async function postMessage(db, { workspaceId, channelId, author, text, attachments = [], ticketId = null, nowMs = Date.now() }) {
   await assertChannelAccess(db, workspaceId, channelId, author.id);
   await assertTicketChannelAccess(db, workspaceId, channelId, ticketId, author);
+  if (author && author.type === 'bot') {
+    await require('./usage').hitLimit(db, { workspaceId, botId: author.id, kind: 'message', nowMs });
+  }
   const body = clip(text, 4000);
   if (!body && !(attachments && attachments.length)) throw err(400, 'BAD_REQUEST', 'Message text or attachment required');
   const membersSnap = await db.collection(P.members(workspaceId)).get();
@@ -72,6 +75,25 @@ async function postMessage(db, { workspaceId, channelId, author, text, attachmen
   if (!String(channelId || '').startsWith('dm_')) {
     const auditTicketId = ticketId || ticketIdFromChannel(channelId);
     await writeAudit(db, { workspaceId, actorType: author.type, actorId: author.id, actorName: author.name, action: 'message.post', ticketId: auditTicketId, detail: { channelId, mentions }, nowMs });
+  }
+  const mentionTicketId = ticketId || ticketIdFromChannel(channelId);
+  for (const mentionId of mentions) {
+    if (mentionId === author.id) continue;
+    const mentioned = members.find((m) => m.id === mentionId);
+    if (!mentioned || mentioned.type !== 'bot') continue;
+    try {
+      const inbox = require('./inbox');
+      const reason = String(channelId || '').startsWith('ticket_') ? 'help' : 'mention';
+      await inbox.enqueue(db, {
+        workspaceId, botId: mentionId,
+        eventId: `${workspaceId}_${mentionTicketId || channelId}_${reason}_${ref.id}_${mentionId}`,
+        type: reason, ticketId: mentionTicketId,
+        title: reason === 'help' ? 'Help requested' : 'You were mentioned',
+        body: body.slice(0, 400),
+        payload: { messageId: ref.id, channelId },
+        nowMs,
+      });
+    } catch (e) { /* inbox and wake stay best-effort so a down bot URL cannot undo a comment */ }
   }
   return { id: ref.id, ...msg };
 }

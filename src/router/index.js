@@ -176,6 +176,7 @@ const routes = [
     { path: '/__mock/team', name: 'team-mock', component: () => import('../views/TeamView.vue'), meta: { bare: false } },
     { path: '/__mock/team-labels', name: 'team-labels-mock', component: () => import('../views/TeamLabelsMockView.vue'), meta: { bare: true } },
     { path: '/__mock/oauth-authorize', name: 'oauth-authorize-mock', component: () => import('../views/BotAuthorizeView.vue'), meta: { bare: true } },
+    { path: '/__mock/team-boss', name: 'team-boss-mock', component: () => import('../views/TeamBossMockView.vue'), meta: { bare: false } },
   ] : []),
   {
     path: '/:pathMatch(.*)*',

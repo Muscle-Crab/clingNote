@@ -4,6 +4,7 @@ const claims = require('./claims');
 const { writeAudit } = require('./audit');
 const { loadHuman, requireAdmin, requireWrite, canAccessTicket, loadAccessibleTicket } = require('./access');
 const { DEFAULTS } = require('./defaults');
+const { normalizeProjectFields } = require('./project');
 
 const err = (status, code, message) => Object.assign(new Error(message), { status, code });
 const HUMAN_ROLES = new Set(['owner', 'admin', 'member', 'viewer']);
@@ -82,7 +83,11 @@ function ticketRecord({ projectId, project, fields, now }) {
       description: fields.description || '',
       goal: fields.goal || '', acceptanceCriteria: fields.acceptanceCriteria || [],
       outOfScope: fields.outOfScope || '', stopIf: fields.stopIf || '',
-      repo: fields.repo || (project.repositories || [])[0] || '',
+      repo: Object.prototype.hasOwnProperty.call(fields, 'repo') ? String(fields.repo || '') : '',
+      project: fields.project || '',
+      projectLinks: Array.isArray(fields.projectLinks) ? fields.projectLinks : [],
+      category: fields.category === 'personal' || (fields.labels || []).includes('personal') ? 'personal' : 'work',
+      notes: fields.notes || '',
       targetBranch: fields.targetBranch || project.targetBranch || 'main',
       proofRequired: fields.proofRequired || '', priority: fields.priority || 'normal',
       labels: fields.labels || [], reporterId: fields.reporterId, assigneeBotId: fields.assigneeBotId || null,
@@ -119,7 +124,7 @@ async function createLinkedTicket(db, { workspaceId, ticketId, projectId = 'cn',
       if (!isPersonal(childView) && isPersonal(parent)) throw err(400, 'BAD_REQUEST', 'A public ticket cannot have a personal parent');
       await ancestorIds(tx, db, workspaceId, parentId);
     }
-    const built = ticketRecord({ projectId, project: projectSnap.data(), fields, now });
+    const built = ticketRecord({ projectId, project: projectSnap.data(), fields: { ...fields, ...normalizeProjectFields(fields) }, now });
     if (parentId && parent && !listedOnPublicParent(built.ticket, parent)) {
       built.ticket.parentId = parentId;
     } else if (parentId && parent && listedOnPublicParent(built.ticket, parent)) {
