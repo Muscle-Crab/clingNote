@@ -34,10 +34,12 @@
           <span v-if="isOwner" class="tm-wake">
             <input :value="bot.member.wakeUrl || ''" :data-test="'bot-wake-url-' + bot.id" maxlength="240" placeholder="Wake URL" @change="saveWake(bot.id, $event.target.value)" />
             <button type="button" class="tm-mini" :data-test="'bot-wake-test-' + bot.id" :disabled="busy" @click="testWake(bot.id)">Test wake</button>
+            <button type="button" class="tm-mini" :data-test="'bot-wake-secret-' + bot.id" :disabled="busy || demo" @click="showWakeSecret(bot.id)">Signing secret</button>
           </span>
         </div>
       </div>
       <p v-if="issuedKey" class="tm-key" data-test="team-issued-key">New key {{ issuedKey.prefix }}… shown once: {{ issuedKey.token }}</p>
+      <p v-if="isOwner && wakeSecret" class="tm-key" data-test="team-wake-secret">Wake signing secret: {{ wakeSecret }}</p>
       <p class="tm-muted" data-test="team-dashboard">Open {{ (board.dashboard && board.dashboard.open) || 0 }} · Review {{ (board.dashboard && board.dashboard.review) || 0 }} · Blocked {{ (board.dashboard && board.dashboard.blocked) || 0 }}</p>
       <div class="tm-tools">
         <button type="button" class="tm-btn" data-test="team-new" :disabled="busy" @click="creating = true">New ticket</button>
@@ -324,6 +326,11 @@ const addTrusted = () => run(async () => {
 });
 const removeTrusted = (accountId) => run(() => teamApi('removeTrustedAccount', { workspaceId: workspaceId.value, accountId }));
 const saveWake = (botId, wakeUrl) => run(() => teamApi('setWakeUrl', { workspaceId: workspaceId.value, botId, wakeUrl }));
+const wakeSecret = ref('');
+const showWakeSecret = (botId) => run(async () => {
+  const row = await teamApi('getWakeSecret', { workspaceId: workspaceId.value, botId });
+  wakeSecret.value = row.secret || '';
+});
 const testWake = (botId) => run(() => teamApi('testWake', { workspaceId: workspaceId.value, botId }));
 const openMessages = async (channelId, toId) => {
   chatOpen.value = true;

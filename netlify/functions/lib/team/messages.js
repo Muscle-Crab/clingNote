@@ -79,12 +79,18 @@ async function postMessage(db, { workspaceId, channelId, author, text, attachmen
     const mentioned = members.find((m) => m.id === mentionId);
     if (!mentioned || mentioned.type !== 'bot') continue;
     try {
-      const wake = require('./wake');
-      await wake.notifyMention(db, {
-        workspaceId, botId: mentionId, ticketId: mentionTicketId, nowMs,
-        reason: String(channelId || '').startsWith('ticket_') ? 'help' : 'mention',
+      const inbox = require('./inbox');
+      const reason = String(channelId || '').startsWith('ticket_') ? 'help' : 'mention';
+      await inbox.enqueue(db, {
+        workspaceId, botId: mentionId,
+        eventId: `${workspaceId}_${mentionTicketId || channelId}_${reason}_${ref.id}_${mentionId}`,
+        type: reason, ticketId: mentionTicketId,
+        title: reason === 'help' ? 'Help requested' : 'You were mentioned',
+        body: body.slice(0, 400),
+        payload: { messageId: ref.id, channelId },
+        nowMs,
       });
-    } catch (e) { /* wake stays best-effort so a down bot URL cannot undo a comment */ }
+    } catch (e) { /* inbox and wake stay best-effort so a down bot URL cannot undo a comment */ }
   }
   return { id: ref.id, ...msg };
 }

@@ -29,8 +29,10 @@ await step('owner drag from Ready into In Progress starts an idle bot', async ()
   if (!started.started || started.status !== 'in_progress' || !started.botId) throw new Error('ticket did not start');
   const ticket = (await db.doc(`botWorkspaces/${workspaceId}/tickets/${created.ticketId}`).get()).data();
   if (ticket.status !== 'in_progress' || ticket.assigneeBotId !== started.botId) throw new Error('ticket left unassigned');
-  const wake = (await db.collection('botOutbox').where('type', '==', 'bot.wake').limit(1).get()).docs[0];
-  if (!wake || wake.data().recipientBotId !== started.botId) throw new Error('wake event missing');
+  const wake = (await db.collection(`botWorkspaces/${workspaceId}/botInbox/${started.botId}/events`).get()).docs
+    .map((d) => d.data())
+    .find((row) => row.type === 'work.assigned' && row.ticketId === created.ticketId);
+  if (!wake) throw new Error('wake event missing');
   const audit = await db.collection(`botWorkspaces/${workspaceId}/audit`).get();
   if (!audit.docs.some((d) => d.data().action === 'ticket.started' && d.data().ticketId === created.ticketId)) {
     throw new Error('started activity missing');

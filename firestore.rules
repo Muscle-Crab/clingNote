@@ -643,6 +643,12 @@ service cloud.firestore {
         allow list: if false;
         allow write: if false;
       }
+      match /botInbox/{botId} {
+        allow read, write: if false;
+        match /events/{eventId} {
+          allow read, write: if false;
+        }
+      }
       match /channels/{channelId} {
         allow get: if teamHumanMember(workspaceId) && teamChannelReadable(workspaceId, channelId);
         allow list: if false;

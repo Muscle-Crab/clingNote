@@ -244,6 +244,17 @@ async function route(db, auth, { method, path, query, body, headers, nowMs = Dat
   const attempt = Number(headers['x-team-attempt'] || (body && body.attempt));
   const fencingToken = headers['x-team-fencing'] || (body && body.fencingToken);
   const p = String(path || '/').replace(/\/+$/, '') || '/';
+  if (method === 'GET' && p === '/inbox') {
+    requireScope(auth.scopes, 'events:read');
+    const inbox = require('./inbox');
+    return inbox.listInbox(db, { workspaceId: auth.workspaceId, botId: auth.botId, status: query && query.status });
+  }
+  const ack = /^\/inbox\/([^/]+)\/ack$/.exec(p);
+  if (method === 'POST' && ack) {
+    requireScope(auth.scopes, 'events:read');
+    const inbox = require('./inbox');
+    return inbox.ackEvent(db, { workspaceId: auth.workspaceId, botId: auth.botId, eventId: ack[1], nowMs });
+  }
   if (method === 'GET' && p === '/me') return me(db, auth);
   if (method === 'GET' && p === '/me/current-ticket') return currentTicket(db, auth);
   if (method === 'GET' && p === '/tickets') return listTickets(db, auth, query || {});

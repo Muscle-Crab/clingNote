@@ -23,6 +23,7 @@ async function deliverPending(db, { env, send, nowMs }) {
   const groups = new Map();
   for (const doc of snap.docs) {
     const row = doc.data();
+    if (row.recipientBotId || row.channel === 'inbox') continue;
     if (!row.recipientUid || SILENT_TYPES.has(row.type) || row.type === 'heartbeat') {
       if (SILENT_TYPES.has(row.type) || row.type === 'heartbeat') {
         await doc.ref.set({ status: 'skipped', updatedAt: new Date(nowMs) }, { merge: true });

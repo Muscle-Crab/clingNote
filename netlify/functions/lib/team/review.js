@@ -63,15 +63,16 @@ async function submitForReview(db, { workspaceId, botId, ticketId, leaseId, atte
   await db.doc(P.botStatus(workspaceId, reviewer.id)).set({
     activeReviewTicketId: ticketId, state: 'reviewing', updatedAt: new Date(nowMs),
   }, { merge: true });
-  const eventId = `${workspaceId}_${ticketId}_review_${round}`;
-  await db.doc(P.outbox(eventId)).set(outboxRecord({
-    eventId, workspaceId, type: 'review.requested', recipientBotId: reviewer.id,
-    ticketId, botId: reviewer.id,
+  const inbox = require('./inbox');
+  await inbox.enqueue(db, {
+    workspaceId, botId: reviewer.id,
+    eventId: `${workspaceId}_${ticketId}_review_${round}`,
+    type: 'review.requested', ticketId,
     title: 'Review requested',
     body: `${ticket.key || ticketId} is waiting for review`,
     payload: { reviewerBotId: reviewer.id, authorBotId: botId, reviewRound: round },
-    nowMs, notificationSettings: (ws.exists && ws.data().notificationSettings) || DEFAULTS.notifications,
-  }));
+    nowMs,
+  });
   await writeAudit(db, { workspaceId, actorType: 'bot', actorId: botId, action: 'ticket.submit_review', ticketId, detail: { round, reviewerBotId: reviewer.id, headSha }, nowMs });
   return { ...released, reviewRound: round, reviewerBotId: reviewer.id, headSha };
 }
@@ -159,6 +160,19 @@ async function requestReviewChanges(db, { workspaceId, botId, ticketId, reason, 
   await db.collection(P.reviews(workspaceId, ticketId)).add({
     kind: 'changes', requestedBy: botId, reason: clip(reason, 400), reviewRound: ticket.reviewRound || 0, createdAt: new Date(nowMs),
   });
+  const authorId = ticket.submittedByBotId || ticket.preferredBotId;
+  if (authorId) {
+    const inbox = require('./inbox');
+    await inbox.enqueue(db, {
+      workspaceId, botId: authorId,
+      eventId: `${workspaceId}_${ticketId}_changes_${ticket.reviewRound || 0}`,
+      type: 'review.changes_requested', ticketId,
+      title: 'Changes requested',
+      body: clip(reason, 400) || 'Reviewer requested changes',
+      payload: { reviewRound: ticket.reviewRound || 0 },
+      nowMs,
+    });
+  }
   await writeAudit(db, { workspaceId, actorType: 'bot', actorId: botId, action: 'ticket.review_changes', ticketId, nowMs });
   return { ok: true, status: 'ready' };
 }
