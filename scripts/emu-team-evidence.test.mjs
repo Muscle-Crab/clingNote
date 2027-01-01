@@ -65,7 +65,13 @@ await step('approval needs structured evidence and a green preview, then merge i
   if (approved.status !== 'done') throw new Error('approval failed');
   const checked = await github.requestMerge(db, { workspaceId, prId: linked.prId });
   if (!checked.allowed || checked.merged) throw new Error('merge check should allow without merging');
-  const recorded = await github.recordMerge(db, { workspaceId, prId: linked.prId, sha: 'abc123' });
+  try {
+    await github.recordMerge(db, { workspaceId, prId: linked.prId, sha: 'deadbeef', botId: 'bot_ad' });
+    throw new Error('merge record accepted a SHA that was not the approved head');
+  } catch (e) {
+    if (e.code !== 'MERGE_BLOCKED') throw e;
+  }
+  const recorded = await github.recordMerge(db, { workspaceId, prId: linked.prId, sha: 'abc123', botId: 'bot_ad' });
   if (!recorded.recordedSeparately) throw new Error('merge was not recorded separately');
   const after = (await db.doc(`botWorkspaces/${workspaceId}/tickets/${ticket.ticketId}`).get()).data();
   if (after.mergedSha !== 'abc123' || after.reviewApprovedSha !== 'abc123') throw new Error('merge record missing');

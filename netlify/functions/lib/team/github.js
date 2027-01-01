@@ -264,8 +264,25 @@ async function requestMerge(db, { workspaceId, prId, botId = null }) {
 async function recordMerge(db, { workspaceId, prId, sha, botId = null, nowMs = Date.now() }) {
   const snap = await db.doc(P.pr(workspaceId, prId)).get();
   if (!snap.exists) throw err(404, 'NOT_FOUND', 'PR link not found');
-  const pr = snap.data();
+  const pr = { id: snap.id, ...snap.data() };
   if (!sha) throw err(400, 'BAD_REQUEST', 'Merged commit SHA required');
+  if (botId) await assertPrTicketAccess(db, workspaceId, pr, { type: 'bot', id: botId });
+  const ws = await db.doc(P.workspace(workspaceId)).get();
+  const settings = { ...DEFAULTS, ...((ws.exists && ws.data().settings) || {}) };
+  let ticket = null;
+  let review = { ok: false, reason: 'review-approval-required' };
+  if (pr.ticketId) {
+    const ticketSnap = await db.doc(P.ticket(workspaceId, pr.ticketId)).get();
+    ticket = ticketSnap.exists ? ticketSnap.data() : null;
+    review = reviewApprovalOf(ticket, pr);
+  }
+  const gate = canMerge(pr, settings.mergeApproval, review);
+  if (!gate.ok) throw err(409, 'MERGE_BLOCKED', gate.reason);
+  const live = pr.liveHeadSha || pr.headSha || null;
+  const approved = ticket && ticket.reviewApprovedSha;
+  if (!approved || sha !== approved || (live && sha !== live)) {
+    throw err(409, 'MERGE_BLOCKED', 'merged SHA must match the approved live head');
+  }
   await db.doc(P.pr(workspaceId, prId)).set({
     merged: true, mergedSha: sha, mergedAt: new Date(nowMs), updatedAt: new Date(nowMs),
   }, { merge: true });
