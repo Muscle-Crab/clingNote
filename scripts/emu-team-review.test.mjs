@@ -174,7 +174,19 @@ await step('a busy reviewer is queued, and an expired review lease gets one repl
   }
 });
 
+await step('queued review cannot be approved, and two assigns do not overwrite the active review', async () => {
+  const review = require('../netlify/functions/lib/team/review.js');
+  await db.doc(`botWorkspaces/${workspaceId}/botStatus/bot_ad`).set({ activeReviewTicketId: 'held-review', state: 'reviewing' }, { merge: true });
+  const first = await review.assignReview(db, { workspaceId, ticketId: 'race-a', reviewerId: 'bot_ad', round: 1, nowMs: Date.now() });
+  const second = await review.assignReview(db, { workspaceId, ticketId: 'race-b', reviewerId: 'bot_ad', round: 1, nowMs: Date.now() });
+  if (first || second) throw new Error('busy reviewer was assigned another review');
+  const status = (await db.doc(`botWorkspaces/${workspaceId}/botStatus/bot_ad`).get()).data();
+  if (status.activeReviewTicketId !== 'held-review') throw new Error('active review was overwritten');
+  await db.doc(`botWorkspaces/${workspaceId}/botStatus/bot_ad`).set({ activeReviewTicketId: null, activeTicketId: null, state: 'idle' }, { merge: true });
+});
+
 await step('merge waits for reviewer approval and owner approval stays optional', async () => {
+  await db.doc(`botWorkspaces/${workspaceId}/botStatus/bot_ad`).set({ activeReviewTicketId: null, activeTicketId: null, state: 'idle' }, { merge: true });
   const ws = (await db.doc(`botWorkspaces/${workspaceId}`).get()).data();
   if (!ws.settings || ws.settings.mergeApproval !== false) throw new Error('owner merge approval should default off');
   const ticket = await dispatch(db, owner, { action: 'createTicket', workspaceId, fields: { title: 'Merge after review', status: 'ready', repo: 'Muscle-Crab/clingNote' } });

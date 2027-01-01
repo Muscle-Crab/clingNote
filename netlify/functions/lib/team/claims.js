@@ -827,5 +827,5 @@ async function forceRelease(db, { workspaceId, botId, nowMs = Date.now(), reason
 
 module.exports = {
   claimNext, claimTicket, assignTicket, reassignLiveTicket, heartbeat, checkpoint, resumeTicket, releaseLease, expireLease, sweepExpired, forceRelease,
-  assertLease, leaseExpired, payloadHash, PRIORITY_RANK, sortTickets, resolveBotStatus, PERSONAL_MARKER,
+  assertLease, assertLeaseInTx, releaseLeaseInTx, leaseExpired, payloadHash, PRIORITY_RANK, sortTickets, resolveBotStatus, PERSONAL_MARKER,
 };
