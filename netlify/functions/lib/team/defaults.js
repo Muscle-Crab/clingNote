@@ -30,9 +30,16 @@ const PILOT = {
   repository: 'Muscle-Crab/clingNote',
 };
 
+// Dalton's developer bots. Seeded only when the owner asks; Crabby stays the pilot.
+const DEV_BOTS = [
+  { botId: 'bot_nori', displayName: 'Nori', icon: '🌿', accountId: 'acct-grok-2', preset: 'work+review' },
+  { botId: 'bot_ad', displayName: 'Ad', icon: '🅰️', accountId: 'acct-grok-3', preset: 'work+review' },
+  { botId: 'bot_ian', displayName: 'Ian', icon: '🧭', accountId: 'acct-grok-4', preset: 'work+review' },
+];
+
 const pilotRepository = (override) => {
   const value = override || process.env.TEAM_PILOT_REPO || PILOT.repository;
   return String(value || PILOT.repository);
 };
 
-module.exports = { DEFAULTS, PRIORITY_RANK, PILOT, pilotRepository };
+module.exports = { DEFAULTS, PRIORITY_RANK, PILOT, DEV_BOTS, pilotRepository };

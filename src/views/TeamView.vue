@@ -15,6 +15,31 @@
             <button type="button" class="tm-mini" :data-test="'bot-play-' + bot.id" :disabled="busy || demo" @click="play(bot.id)">Play</button>
             <button type="button" class="tm-mini" :data-test="'bot-pause-' + bot.id" :disabled="busy || demo" @click="pause(bot.id)">Pause</button>
             <button type="button" class="tm-mini" :data-test="'bot-stop-' + bot.id" :disabled="busy || demo" @click="stop(bot.id)">Stop</button>
+            <button type="button" class="tm-mini" :data-test="'bot-keys-' + bot.id" :disabled="busy || demo" @click="toggleBotMenu(bot.id)">Keys</button>
+          </span>
+        </div>
+        <div v-if="botMenuId" class="tm-bot" data-test="bot-key-menu">
+          <span class="tm-bot-name">{{ botName(botMenuId) }}</span>
+          <label class="tm-filter">Scopes
+            <select v-model="botPreset" data-test="bot-scope-preset">
+              <option value="work">Work</option>
+              <option value="review">Review</option>
+              <option value="work+review">Work + review</option>
+              <option value="viewer">Viewer</option>
+            </select>
+          </label>
+          <span class="tm-bot-acts">
+            <button type="button" class="tm-mini" data-test="bot-scope-save" :disabled="busy || demo" @click="saveBotScopes">Save scopes</button>
+            <button type="button" class="tm-mini" data-test="bot-issue-key" :disabled="busy || demo" @click="issueBotKey">Issue key</button>
+            <button type="button" class="tm-mini" data-test="bot-revoke-keys" :disabled="busy || demo" @click="revokeBotKeys">Revoke keys</button>
+          </span>
+        </div>
+        <p v-if="issuedKey" class="tm-muted" data-test="bot-issued-key">Copy this key now. It is shown once: {{ issuedKey }}</p>
+        <div class="tm-bot" data-test="bot-add-row">
+          <input v-model="newBotName" data-test="bot-add-name" maxlength="40" placeholder="Bot name" />
+          <span class="tm-bot-acts">
+            <button type="button" class="tm-mini" data-test="bot-add" :disabled="busy || demo || !newBotName.trim()" @click="addBot">Add bot</button>
+            <button type="button" class="tm-mini" data-test="bot-seed-devs" :disabled="busy || demo" @click="seedDevBots">Add Nori, Ad, Ian</button>
           </span>
         </div>
       </div>
@@ -170,6 +195,10 @@ const personal = ref({ today: [], upcoming: [], backlog: [] });
 const importText = ref('');
 const drafts = ref([]);
 const importId = ref('');
+const botMenuId = ref('');
+const botPreset = ref('work');
+const issuedKey = ref('');
+const newBotName = ref('');
 const columns = [
   { id: 'backlog', label: 'Backlog' },
   { id: 'ready', label: 'Ready' },
@@ -181,7 +210,7 @@ const columns = [
 const botRows = computed(() => (board.value.members || []).filter((m) => m.type === 'bot').map((m) => {
   const st = (board.value.bots || []).find((b) => b.id === m.id) || {};
   const stateLabel = st.paused ? 'Paused' : (st.state || 'idle');
-  return { id: m.id, name: m.verifiedName || m.displayName, icon: m.icon || '🤖', stateLabel };
+  return { id: m.id, name: m.verifiedName || m.displayName, icon: m.icon || '🤖', stateLabel, preset: m.scopesCeiling && m.scopesCeiling.includes('reviews:write') && m.scopesCeiling.includes('tickets:claim') ? 'work+review' : (m.role === 'reviewer' ? 'review' : (m.role === 'viewer' ? 'viewer' : 'work')) };
 }));
 const prHref = (pr) => {
   const repo = pr && pr.repo;
@@ -281,6 +310,30 @@ const sendChat = () => run(async () => {
 const play = (botId) => run(() => teamApi('setBotPaused', { workspaceId: workspaceId.value, botId, paused: false }));
 const pause = (botId) => run(() => teamApi('setBotPaused', { workspaceId: workspaceId.value, botId, paused: true }));
 const stop = (botId) => run(() => teamApi('stopBot', { workspaceId: workspaceId.value, botId }));
+const toggleBotMenu = (botId) => {
+  botMenuId.value = botMenuId.value === botId ? '' : botId;
+  issuedKey.value = '';
+  const row = botRows.value.find((b) => b.id === botId);
+  botPreset.value = (row && row.preset) || 'work';
+};
+const saveBotScopes = () => run(() => teamApi('setBotScopes', { workspaceId: workspaceId.value, botId: botMenuId.value, preset: botPreset.value }));
+const issueBotKey = async () => {
+  busy.value = true; error.value = '';
+  try {
+    const issued = await teamApi('issueKey', { workspaceId: workspaceId.value, botId: botMenuId.value });
+    issuedKey.value = issued.token || '';
+  } catch (e) { error.value = e.message; }
+  finally { busy.value = false; }
+};
+const revokeBotKeys = () => run(async () => {
+  await teamApi('revokeKeys', { workspaceId: workspaceId.value, botId: botMenuId.value });
+  issuedKey.value = '';
+});
+const addBot = () => run(async () => {
+  await teamApi('registerBot', { workspaceId: workspaceId.value, bot: { displayName: newBotName.value.trim(), preset: 'work+review' } });
+  newBotName.value = '';
+});
+const seedDevBots = () => run(() => teamApi('seedDevBots', { workspaceId: workspaceId.value }));
 const open = async (t) => {
   selected.value = t;
   selectedPr.value = t.pr || null;
@@ -315,7 +368,8 @@ onMounted(load);
 .tm-muted { color: #8791A5; font-size: 13px; }
 .tm-start { padding: 12px 0; }
 .tm-bots { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
-.tm-bot { display: flex; align-items: center; gap: 8px; min-height: 40px; }
+.tm-bot { display: flex; align-items: center; gap: 8px; min-height: 40px; flex-wrap: wrap; }
+.tm-bot input { background: #0C1630; color: #E6E9EF; border: 1px solid #1A2846; border-radius: 8px; min-height: 36px; padding: 6px 8px; flex: 1; min-width: 0; }
 .tm-bot-ico { width: 28px; text-align: center; }
 .tm-bot-name { font-weight: 700; font-size: 14px; }
 .tm-bot-state { color: #8791A5; font-size: 12px; flex: 1; }

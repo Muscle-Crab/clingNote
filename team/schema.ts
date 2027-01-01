@@ -412,4 +412,6 @@ export const DEFAULT_WORKSPACE_SETTINGS: WorkspaceSettings = {
 };
 
 export const PILOT_BOTS = ['Crabby'] as const;
+export const DEV_BOTS = ['Nori', 'Ad', 'Ian'] as const;
+export const SCOPE_PRESETS = ['work', 'review', 'work+review', 'viewer'] as const;
 export const DEFAULT_PILOT_REPOSITORY = 'Muscle-Crab/clingNote';

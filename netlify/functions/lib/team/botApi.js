@@ -11,6 +11,7 @@ const messages = require('./messages');
 const { canAccessTicket, loadAccessibleTicket } = require('./access');
 const { deliverOutbox } = require('./notifySend');
 const jira = require('./jira');
+const { ROLE_SCOPES, allowedScopes } = require('./scopes');
 
 async function maybeDeliver(db) {
   try { await deliverOutbox(db); } catch (e) { /* delivery stays best-effort and gated */ }
@@ -18,20 +19,15 @@ async function maybeDeliver(db) {
 
 const err = (status, code, message, extra) => Object.assign(new Error(message), { status, code, extra });
 
-const ROLE_SCOPES = {
-  worker: ['workspace:read', 'tickets:read', 'tickets:write', 'tickets:claim', 'prs:read', 'prs:write', 'messages:read', 'messages:write', 'attachments:write', 'events:read'],
-  reviewer: ['workspace:read', 'tickets:read', 'prs:read', 'reviews:write', 'messages:read', 'messages:write', 'events:read'],
-  viewer: ['workspace:read', 'tickets:read', 'prs:read', 'messages:read', 'events:read'],
-};
-
-function allowedScopes(bot, keyScopes) {
-  const ceiling = (bot.scopesCeiling && bot.scopesCeiling.length) ? bot.scopesCeiling : (ROLE_SCOPES[bot.role] || ROLE_SCOPES.viewer);
-  const granted = (keyScopes && keyScopes.length) ? keyScopes : ceiling;
-  return granted.filter((s) => ceiling.includes(s));
-}
-
 function requireScope(scopes, need) {
   if (!scopes.includes(need)) throw err(403, 'SCOPE_DENIED', `Missing scope ${need}`);
+}
+
+const WRITE_METHODS = new Set(['POST', 'PATCH', 'PUT', 'DELETE']);
+
+async function assertBotWritable(db, auth) {
+  const statusSnap = await db.doc(P.botStatus(auth.workspaceId, auth.botId)).get();
+  if (statusSnap.exists && statusSnap.data().paused) throw err(409, 'BOT_PAUSED', 'Bot is paused');
 }
 
 async function authenticate(db, rawToken, nowMs = Date.now()) {
@@ -233,6 +229,7 @@ async function flagStuck(db, auth, { ticketId, reason, nowMs }) {
 }
 
 async function route(db, auth, { method, path, query, body, headers, nowMs = Date.now() }) {
+  if (WRITE_METHODS.has(String(method || '').toUpperCase())) await assertBotWritable(db, auth);
   const idem = headers['idempotency-key'] || headers['Idempotency-Key'] || (body && body.idempotencyKey);
   const leaseId = headers['x-team-lease'] || (body && body.leaseId);
   const attempt = Number(headers['x-team-attempt'] || (body && body.attempt));
@@ -290,4 +287,4 @@ async function route(db, auth, { method, path, query, body, headers, nowMs = Dat
   throw err(404, 'NOT_FOUND', 'Unknown bot route');
 }
 
-module.exports = { authenticate, route, allowedScopes, ROLE_SCOPES, me, currentTicket };
+module.exports = { authenticate, route, allowedScopes, ROLE_SCOPES, me, currentTicket, assertBotWritable };

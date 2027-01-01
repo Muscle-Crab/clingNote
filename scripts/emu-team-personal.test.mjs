@@ -309,6 +309,7 @@ await step('stopBot redacts a personal ticket id and gates the stop audit row', 
 });
 
 await step('bots cannot read personal tickets unless assigned to them', async () => {
+  await dispatch(db, owner, { action: 'setBotPaused', workspaceId, botId: 'bot_crabby', paused: false });
   const issued = await dispatch(db, owner, { action: 'issueKey', workspaceId, botId: 'bot_crabby' });
   const auth = await botApi.authenticate(db, issued.token);
   const list = await dispatch(db, owner, { action: 'listPersonal', workspaceId, today: '2027-01-01' });

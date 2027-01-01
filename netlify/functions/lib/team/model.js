@@ -48,7 +48,7 @@ async function addHumanMember(db, { workspaceId, uid, displayName, role = 'membe
   await batch.commit();
 }
 
-async function addBotMember(db, { workspaceId, botId, ownerUid, displayName, accountId, role = 'worker', isLead = false, roleCard = null, nowMs = Date.now() }) {
+async function addBotMember(db, { workspaceId, botId, ownerUid, displayName, accountId, role = 'worker', isLead = false, roleCard = null, scopesCeiling = [], nowMs = Date.now() }) {
   if (!accountId) throw err(400, 'BAD_REQUEST', 'accountId required for bots');
   const now = nowDate(nowMs);
   const owner = await db.doc(P.member(workspaceId, ownerUid)).get();
@@ -59,7 +59,7 @@ async function addBotMember(db, { workspaceId, botId, ownerUid, displayName, acc
   batch.set(db.doc(P.member(workspaceId, botId)), {
     type: 'bot', uid: null, ownerUid, handle: `${String(displayName || botId).toLowerCase()}-owner`,
     displayName: displayName || botId, icon: null, platform: 'grok-bot', accountId, role, isLead: !!isLead,
-    roleCard: roleCard || emptyRoleCard(), projectGrants: [], scopesCeiling: [], status: 'active',
+    roleCard: roleCard || emptyRoleCard(), projectGrants: [], scopesCeiling: Array.isArray(scopesCeiling) ? scopesCeiling : [], status: 'active',
     createdAt: now, updatedAt: now, version: 1,
   });
   batch.set(db.doc(P.botStatus(workspaceId, botId)), {

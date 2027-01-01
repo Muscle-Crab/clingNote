@@ -7,7 +7,8 @@ const tokens = require('./tokens');
 const { writeAudit } = require('./audit');
 const { loadHuman, listUserWorkspaces, requireWrite, requireAdmin, canAccessTicket, loadAccessibleTicket } = require('./access');
 const { BOARD, assertMove } = require('./workflow');
-const { DEFAULTS, PILOT, pilotRepository } = require('./defaults');
+const { DEFAULTS, PILOT, DEV_BOTS, pilotRepository } = require('./defaults');
+const { sanitizeScopes, scopesForPreset, ceilingOf, roleForScopes, presetOf } = require('./scopes');
 const github = require('./github');
 const messages = require('./messages');
 const personal = require('./personal');
@@ -260,37 +261,106 @@ async function requestChanges(db, { workspaceId, uid, name, ticketId, nowMs = Da
   return moveTicket(db, { workspaceId, uid, name, ticketId, status: 'ready', nowMs });
 }
 
+function resolveGrant({ preset, scopes, role }) {
+  if (preset) return scopesForPreset(preset);
+  if (Array.isArray(scopes) && scopes.length) return sanitizeScopes(scopes);
+  if (role === 'reviewer') return scopesForPreset('review');
+  if (role === 'viewer') return scopesForPreset('viewer');
+  return scopesForPreset('work');
+}
+
 async function registerBot(db, { workspaceId, uid, name, bot, nowMs = Date.now() }) {
   const member = await loadHuman(db, workspaceId, uid);
   requireAdmin(member);
-  const displayName = clip(bot.displayName, 40);
+  const spec = bot || {};
+  const displayName = clip(spec.displayName, 40);
   if (!displayName) throw err(400, 'BAD_REQUEST', 'Bot name required');
-  const botId = bot.botId || `bot_${displayName.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 24)}_${id().slice(0, 4)}`;
+  const botId = spec.botId || `bot_${displayName.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 24)}_${id().slice(0, 4)}`;
+  const existing = await db.doc(P.member(workspaceId, botId)).get();
+  if (existing.exists) throw err(409, 'BOT_EXISTS', 'A bot with that id already exists');
+  const scopesCeiling = resolveGrant({ preset: spec.preset, scopes: spec.scopes, role: spec.role });
+  const role = spec.role === 'reviewer' || spec.role === 'viewer' || spec.role === 'worker' ? spec.role : roleForScopes(scopesCeiling);
   await model.addBotMember(db, {
-    workspaceId, botId, ownerUid: uid, displayName, accountId: bot.accountId || 'acct-grok-1',
-    role: bot.role === 'reviewer' || bot.role === 'viewer' ? bot.role : 'worker', nowMs,
+    workspaceId, botId, ownerUid: uid, displayName, accountId: spec.accountId || 'acct-grok-1',
+    role, scopesCeiling, nowMs,
   });
   await db.doc(P.member(workspaceId, botId)).set({
-    icon: clip(bot.icon, 8) || '🤖', verifiedName: displayName, githubRepos: Array.isArray(bot.githubRepos) ? bot.githubRepos.slice(0, 10) : [],
+    icon: clip(spec.icon, 8) || '🤖', verifiedName: displayName, githubRepos: Array.isArray(spec.githubRepos) ? spec.githubRepos.slice(0, 10) : [],
+    scopesCeiling, role,
   }, { merge: true });
-  await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: 'bot.register', detail: { botId, displayName }, nowMs });
-  return { botId };
+  await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: 'bot.register', detail: { botId, displayName, preset: presetOf({ scopesCeiling, role }) }, nowMs });
+  return { botId, scopesCeiling, role };
 }
 
-async function issueKey(db, { workspaceId, uid, botId, nowMs = Date.now() }) {
+async function seedDevBots(db, { workspaceId, uid, name, nowMs = Date.now() }) {
+  const member = await loadHuman(db, workspaceId, uid);
+  requireAdmin(member);
+  const created = [];
+  for (const spec of DEV_BOTS) {
+    const snap = await db.doc(P.member(workspaceId, spec.botId)).get();
+    if (snap.exists) continue;
+    await registerBot(db, { workspaceId, uid, name, bot: spec, nowMs });
+    created.push(spec.botId);
+  }
+  const wsRef = db.doc(P.workspace(workspaceId));
+  const ws = await wsRef.get();
+  if (ws.exists) {
+    const bots = [...new Set([...(ws.data().pilot && ws.data().pilot.bots ? ws.data().pilot.bots : PILOT.bots), ...DEV_BOTS.map((b) => b.displayName)])];
+    await wsRef.set({ pilot: { ...(ws.data().pilot || {}), bots }, updatedAt: new Date(nowMs) }, { merge: true });
+  }
+  await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: 'bot.seed', detail: { created }, nowMs });
+  return { created, bots: DEV_BOTS.map((b) => b.botId) };
+}
+
+async function setBotScopes(db, { workspaceId, uid, name, botId, scopes, preset, nowMs = Date.now() }) {
+  const member = await loadHuman(db, workspaceId, uid);
+  requireAdmin(member);
+  const ref = db.doc(P.member(workspaceId, botId));
+  const bot = await ref.get();
+  if (!bot.exists || bot.data().type !== 'bot') throw err(404, 'BOT_NOT_FOUND', 'Bot not found');
+  const scopesCeiling = preset ? scopesForPreset(preset) : sanitizeScopes(scopes);
+  const role = roleForScopes(scopesCeiling);
+  await ref.set({ scopesCeiling, role, updatedAt: new Date(nowMs), version: (bot.data().version || 1) + 1 }, { merge: true });
+  const keys = await db.collection(P.COL.apiKeys).where('botId', '==', botId).get();
+  for (const d of keys.docs) {
+    if (d.data().workspaceId !== workspaceId || d.data().revoked) continue;
+    await d.ref.set({ scopes: scopesCeiling }, { merge: true });
+  }
+  await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: 'bot.scopes', detail: { botId, preset: presetOf({ scopesCeiling, role }), scopes: scopesCeiling }, nowMs });
+  return { ok: true, botId, scopesCeiling, role, preset: presetOf({ scopesCeiling, role }) };
+}
+
+async function listBotKeys(db, { workspaceId, uid, botId }) {
   const member = await loadHuman(db, workspaceId, uid);
   requireAdmin(member);
   const bot = await db.doc(P.member(workspaceId, botId)).get();
   if (!bot.exists || bot.data().type !== 'bot') throw err(404, 'BOT_NOT_FOUND', 'Bot not found');
+  const snap = await db.collection(P.COL.apiKeys).where('botId', '==', botId).get();
+  const keys = snap.docs
+    .filter((d) => d.data().workspaceId === workspaceId)
+    .map((d) => ({
+      prefix: d.data().prefix, revoked: !!d.data().revoked, expiresAt: d.data().expiresAt || null,
+      scopes: d.data().scopes || [], createdAt: d.data().createdAt || null,
+    }));
+  return {
+    botId, keys, scopesCeiling: ceilingOf({ ...bot.data() }), preset: presetOf(bot.data()), role: bot.data().role,
+  };
+}
+
+async function issueKey(db, { workspaceId, uid, botId, scopes, nowMs = Date.now() }) {
+  const member = await loadHuman(db, workspaceId, uid);
+  requireAdmin(member);
+  const bot = await db.doc(P.member(workspaceId, botId)).get();
+  if (!bot.exists || bot.data().type !== 'bot') throw err(404, 'BOT_NOT_FOUND', 'Bot not found');
+  const ceiling = ceilingOf(bot.data());
+  const requested = Array.isArray(scopes) && scopes.length ? sanitizeScopes(scopes) : ceiling;
+  const extra = requested.filter((s) => !ceiling.includes(s));
+  if (extra.length) throw err(403, 'SCOPE_DENIED', `Scope ${extra[0]} is above this bot's ceiling`);
   const issued = await tokens.issueApiKey(db, {
-    workspaceId, botId, ownerUid: uid, createdByUid: uid, nowMs,
-    scopes: bot.data().scopesCeiling && bot.data().scopesCeiling.length ? bot.data().scopesCeiling : [
-      'workspace:read', 'tickets:read', 'tickets:write', 'tickets:claim', 'prs:read', 'prs:write',
-      'reviews:write', 'messages:read', 'messages:write', 'attachments:write', 'events:read',
-    ],
+    workspaceId, botId, ownerUid: uid, createdByUid: uid, nowMs, scopes: requested,
   });
   await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: member.displayName, action: 'bot.issue_key', detail: { botId, prefix: issued.prefix }, nowMs });
-  return { token: issued.token, prefix: issued.prefix, expiresAt: issued.expiresAt };
+  return { token: issued.token, prefix: issued.prefix, expiresAt: issued.expiresAt, scopes: requested };
 }
 
 async function revokeKeys(db, { workspaceId, uid, botId, nowMs = Date.now() }) {
@@ -406,7 +476,7 @@ async function ownerDashboard(db, ctx) { return jira.ownerDashboard(db, ctx); }
 
 const ACTIONS = {
   session, bootstrap, setPilotRepo, board, createTicket, updateTicket, moveTicket, setBlocked,
-  assignTicket, approveTicket, requestChanges, registerBot, issueKey, revokeKeys,
+  assignTicket, approveTicket, requestChanges, registerBot, seedDevBots, setBotScopes, listBotKeys, issueKey, revokeKeys,
   setBotPaused, stopBot, ticketDetail, linkPr, approvePrMerge, saveGithubToken,
   postMessage, listMessages, listPersonal, createPersonal, importPersonal, acceptPersonalImport,
   taskLockStatus, setTaskLock, completePersonal, emergencyUnlock, noteLockAppsChanged,

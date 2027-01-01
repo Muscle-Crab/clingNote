@@ -11,6 +11,9 @@ for (const label of ['Backlog', 'Ready', 'In progress', 'In review', 'Done']) {
 }
 assert.ok(view.includes('Blocked'));
 assert.ok(view.includes('Play') && view.includes('Pause') && view.includes('Stop'));
+assert.ok(view.includes('data-test="bot-key-menu"') && view.includes('Issue key') && view.includes('Revoke keys'));
+assert.ok(view.includes('Add Nori, Ad, Ian') && view.includes('work+review'));
+assert.ok(view.includes('data-test="bot-add-row"'));
 assert.ok(view.includes('Approve') && view.includes('Request changes'));
 assert.ok(view.includes('data-test="team-board"'));
 assert.ok(view.includes('data-test="personal-photo"'));

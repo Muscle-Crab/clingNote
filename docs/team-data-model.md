@@ -13,7 +13,9 @@ This note covers the data model. The hidden Team board lives at `/team` and writ
 - Bots never receive Firebase credentials. A bot presents a per-workspace bearer token (`cnbot_…`). The server stores only the SHA-256 hash, a display prefix, scopes, expiry, and revocation state.
 - Key, pairing, invite, webhook, fencing-secret, idempotency, outbox, and digest collections are unreadable from clients.
 
-Human member documents use the Firebase uid as the document id so rules can check `botWorkspaces/{w}/members/{uid}` in one lookup. The pilot bot member id is `bot_crabby`.
+Human member documents use the Firebase uid as the document id so rules can check `botWorkspaces/{w}/members/{uid}` in one lookup. The pilot bot member id is `bot_crabby`. The owner can register more bots, seed Nori (`bot_nori`), Ad (`bot_ad`), and Ian (`bot_ian`), issue or revoke keys, and set each bot's scope ceiling from the existing bot rows on `/team`.
+
+A bot key is limited to the bot's `scopesCeiling`. Empty ceiling falls back to the role defaults. The owner-granted `work+review` preset is the default for Nori, Ad, and Ian and includes both claim/write scopes and `reviews:write`. Ceiling changes apply on the next request, including keys that were issued earlier. Paused bots can still read; every REST and MCP write returns `BOT_PAUSED`. Bots cannot register bots, issue keys, or change scopes.
 
 ## Collections
 
@@ -60,6 +62,7 @@ Pilot defaults: one bot named Crabby, repository `Muscle-Crab/clingNote` until D
 - `balanceByAccount: true`
 - `mergeApproval: 'risky-only'` (migrations, security rules, auth, payments, deploy config, deletions, or large diffs; unknown diffs require a human)
 - Pilot bot: Crabby
+- Developer bots (owner seed): Nori, Ad, Ian with `work+review` scopes
 - Pilot repository default: `Muscle-Crab/clingNote` (easy to change; final repo still undecided)
 - Notifications: `digest-plus-urgent`
 
