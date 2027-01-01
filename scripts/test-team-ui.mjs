@@ -15,6 +15,8 @@ assert.ok(view.includes('Approve') && view.includes('Request changes'));
 assert.ok(view.includes('data-test="team-board"'));
 assert.ok(view.includes('data-test="personal-photo"'));
 assert.ok(fs.readFileSync(new URL('../src/views/Profile.vue', import.meta.url), 'utf8').includes('data-test="must-do-lock-row"'));
+assert.ok(view.includes('data-test="team-dashboard"'));
+assert.ok(view.includes('data-test="ticket-rank-up"'));
 assert.ok(view.includes('Crabby') || fs.readFileSync(new URL('../src/utils/teamDemo.js', import.meta.url), 'utf8').includes('Crabby'));
 assert.ok(fs.readFileSync(new URL('../src/utils/teamDemo.js', import.meta.url), 'utf8').includes('Muscle-Crab/clingNote'));
 assert.ok(!fs.readFileSync(new URL('../src/utils/teamDemo.js', import.meta.url), 'utf8').includes('General'));

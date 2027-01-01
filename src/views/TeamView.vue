@@ -18,6 +18,7 @@
           </span>
         </div>
       </div>
+      <p class="tm-muted" data-test="team-dashboard">Open {{ (board.dashboard && board.dashboard.open) || 0 }} · Review {{ (board.dashboard && board.dashboard.review) || 0 }} · Blocked {{ (board.dashboard && board.dashboard.blocked) || 0 }}</p>
       <div class="tm-tools">
         <button type="button" class="tm-btn" data-test="team-new" :disabled="busy" @click="creating = true">New ticket</button>
         <button type="button" class="tm-mini" data-test="team-messages" @click="openMessages('general')">Messages</button>
@@ -28,6 +29,7 @@
             <option value="important">Important</option>
             <option value="blocked">Blocked</option>
             <option value="mine">Assigned</option>
+            <option value="urgent">Urgent</option>
           </select>
         </label>
         <label class="tm-filter tm-filter--repo">Repo
@@ -83,12 +85,14 @@
         <ul><li v-for="(c, i) in selected.acceptanceCriteria || []" :key="i">{{ c }}</li></ul>
         <p class="tm-muted">Out of scope: {{ selected.outOfScope || '—' }}</p>
         <p class="tm-muted">Stop if: {{ selected.stopIf || '—' }}</p>
-        <p class="tm-muted">Repo: {{ selected.repo || '—' }} · {{ botName(selected.assigneeBotId) || 'Unassigned' }}</p>
+        <p class="tm-muted">Repo: {{ selected.repo || '—' }} · {{ botName(selected.assigneeBotId) || 'Unassigned' }} · rank {{ selected.rank || 0 }}</p>
+        <p v-if="selected.childIds && selected.childIds.length" class="tm-muted">Children: {{ selected.childIds.join(', ') }}</p>
         <p v-if="selectedPr && prHref(selectedPr)" class="tm-muted" data-test="ticket-pr">PR: <a :href="prHref(selectedPr)" target="_blank" rel="noopener noreferrer">{{ selectedPr.repo }}#{{ selectedPr.number }}</a> · {{ selectedPr.reviewStatus }}<span v-if="selectedPr.risky"> · risky</span></p>
         <button v-if="selectedPr && selectedPr.risky && !selectedPr.mergeApprovedBy" type="button" class="tm-mini" data-test="pr-merge-ok" :disabled="busy || demo" @click="approveMerge">OK risky merge</button>
         <div class="tm-row">
           <button type="button" class="tm-mini" data-test="ticket-ready" :disabled="busy || demo" @click="move('ready')">Ready</button>
           <button type="button" class="tm-mini" data-test="ticket-block" :disabled="busy || demo" @click="toggleBlock">{{ selected.blocked ? 'Unblock' : 'Block' }}</button>
+          <button type="button" class="tm-mini" data-test="ticket-rank-up" :disabled="busy || demo" @click="rankBy(-1)">Rank up</button>
         </div>
         <div v-if="selected.status === 'in_review'" class="tm-row" data-test="team-approvals">
           <button type="button" class="tm-btn" data-test="ticket-approve" :disabled="busy || demo" @click="approve">Approve</button>
@@ -195,6 +199,7 @@ const ticketsIn = (status) => (board.value.tickets || []).filter((t) => {
   if (filter.value === 'important') return !!t.important;
   if (filter.value === 'blocked') return !!t.blocked;
   if (filter.value === 'mine') return !!t.assigneeBotId;
+  if (filter.value === 'urgent') return t.priority === 'urgent';
   return true;
 }).sort((a, b) => (a.rank || 0) - (b.rank || 0));
 
@@ -294,6 +299,10 @@ const create = () => run(async () => {
 });
 const move = (status) => run(async () => { await teamApi('moveTicket', { workspaceId: workspaceId.value, ticketId: selected.value.id, status }); selected.value = null; });
 const toggleBlock = () => run(async () => { await teamApi('setBlocked', { workspaceId: workspaceId.value, ticketId: selected.value.id, blocked: !selected.value.blocked, reason: 'Blocked from dashboard' }); selected.value = null; });
+const rankBy = (delta) => run(async () => {
+  await teamApi('rankTicket', { workspaceId: workspaceId.value, ticketId: selected.value.id, rank: (selected.value.rank || 0) + delta });
+  selected.value = null;
+});
 const approve = () => run(async () => { await teamApi('approveTicket', { workspaceId: workspaceId.value, ticketId: selected.value.id }); selected.value = null; });
 const changes = () => run(async () => { await teamApi('requestChanges', { workspaceId: workspaceId.value, ticketId: selected.value.id }); selected.value = null; });
 

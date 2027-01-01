@@ -278,6 +278,48 @@ await step('token verify uses hash only and rejects expired keys', async () => {
   await expectCode(() => tokens.verifyApiKey(db, issued.token, { nowMs: now, touch: false }), 'TOKEN_EXPIRED');
 });
 
+await step('direct ticket reads do not expose personal child ids on a public parent', async () => {
+  const jira = require('../netlify/functions/lib/team/jira.js');
+  await db.doc(`botWorkspaces/${WS}/tickets/parent-public`).set({
+    title: 'Public parent', labels: [], reporterId: OWNER, status: 'ready', childIds: ['child-soon-personal'],
+  });
+  await db.doc(`botWorkspaces/${WS}/tickets/child-soon-personal`).set({
+    title: 'Child', labels: [], reporterId: OWNER, status: 'ready', parentId: 'parent-public',
+  });
+  await db.doc(`botWorkspaces/${WS}/tickets/child-soon-personal`).set({
+    labels: ['personal'], assigneeHumanUid: OWNER,
+  }, { merge: true });
+  await jira.unlinkChildFromParent(db, WS, 'parent-public', 'child-soon-personal');
+  const parent = await assertSucceeds(getDoc(doc(memberDb, 'botWorkspaces', WS, 'tickets', 'parent-public')));
+  if ((parent.data().childIds || []).includes('child-soon-personal')) {
+    throw new Error('direct parent read still listed a personal child id');
+  }
+  await assertFails(getDoc(doc(memberDb, 'botWorkspaces', WS, 'tickets', 'child-soon-personal')));
+
+  await db.doc(`botWorkspaces/${WS}/tickets/parent-old`).set({
+    title: 'Old parent', labels: [], reporterId: OWNER, status: 'ready', childIds: ['child-moved'],
+  });
+  await db.doc(`botWorkspaces/${WS}/tickets/parent-new`).set({
+    title: 'New parent', labels: [], reporterId: OWNER, status: 'ready', childIds: [],
+  });
+  await db.doc(`botWorkspaces/${WS}/tickets/child-moved`).set({
+    title: 'Moved child', labels: [], reporterId: OWNER, status: 'ready', parentId: 'parent-old',
+  });
+  await jira.syncTicketLinks(db, {
+    workspaceId: WS, ticketId: 'child-moved', uid: OWNER,
+    patch: { parentId: 'parent-new' }, fields: { parentId: 'parent-new', updatedAt: new Date(), version: 2 },
+  });
+  await db.doc(`botWorkspaces/${WS}/tickets/child-moved`).set({ labels: ['personal'], assigneeHumanUid: OWNER }, { merge: true });
+  await jira.syncTicketLinks(db, {
+    workspaceId: WS, ticketId: 'child-moved', uid: OWNER,
+    patch: { labels: ['personal'] }, fields: { labels: ['personal'], updatedAt: new Date(), version: 3 },
+  });
+  const oldParent = await assertSucceeds(getDoc(doc(memberDb, 'botWorkspaces', WS, 'tickets', 'parent-old')));
+  if ((oldParent.data().childIds || []).includes('child-moved')) {
+    throw new Error('direct read of the old parent still listed the moved child');
+  }
+});
+
 await env.cleanup();
 for (const r of results) console.log(r.join(' | '));
 const failed = results.filter((r) => r[0] === 'FAIL');

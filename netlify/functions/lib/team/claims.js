@@ -183,6 +183,8 @@ function sortTickets(tickets, botId) {
     if (aImp !== bImp) return aImp - bImp;
     const pr = (PRIORITY_RANK[a.data.priority] ?? 9) - (PRIORITY_RANK[b.data.priority] ?? 9);
     if (pr) return pr;
+    const rank = (a.data.rank || 0) - (b.data.rank || 0);
+    if (rank) return rank;
     return (toMs(a.data.createdAt) || 0) - (toMs(b.data.createdAt) || 0);
   });
 }
@@ -272,6 +274,19 @@ function depsOk(ticket, depSnaps) {
   return (ticket.blockedByIds || []).every((id) => depSnaps[id] && depSnaps[id].exists && depSnaps[id].data().status === 'done');
 }
 
+function assertClaimTarget({ ticket, bot, depSnaps, pool, allowInProgress = false, ignoreAssignee = false }) {
+  if (!ticket) throw err(404, 'NOT_FOUND', 'Ticket not found');
+  if (!canAccessTicket({ type: 'bot', id: bot.id }, ticket)) throw err(404, 'NOT_FOUND', 'Ticket not found');
+  const statusOk = ticket.status === 'ready' || (allowInProgress && ticket.status === 'in_progress');
+  if (!statusOk || ticket.blocked) throw err(409, 'TICKET_NOT_CLAIMABLE', 'Ticket is not claimable');
+  if (!ignoreAssignee && ticket.assigneeBotId && ticket.assigneeBotId !== bot.id) {
+    throw err(409, 'TICKET_NOT_CLAIMABLE', 'Ticket is not claimable');
+  }
+  if (!roleCardAllows(bot.roleCard, ticket)) throw err(403, 'NOT_ELIGIBLE', 'Ticket is outside this bot role card');
+  if (!depsOk(ticket, depSnaps)) throw err(409, 'TICKET_BLOCKED', 'Ticket dependencies are not done');
+  if (pool && pool.data && pool.data.paused) throw err(409, 'POOL_PAUSED', 'Account pool is paused');
+}
+
 function pickFromReady({ ticketId, ticketSnaps, readyDocs, botId, bot, depSnaps }) {
   if (ticketId) {
     const snap = ticketSnaps[ticketId];
@@ -358,6 +373,13 @@ async function claimInternal(db, opts) {
       if (anyCode) throw err(409, 'REVIEW_WIP_LIMIT', 'Review queue is full');
     }
 
+    if (ticketId && ticketSnaps[ticketId] && ticketSnaps[ticketId].exists) {
+      assertClaimTarget({
+        ticket: { id: ticketId, ...ticketSnaps[ticketId].data() },
+        bot: { id: botId, ...bundle.bot },
+        depSnaps, pool: poolEntry,
+      });
+    }
     const picked = pickFromReady({ ticketId, ticketSnaps, readyDocs, botId, bot: bundle.bot, depSnaps });
     if ((picked.data.kind || 'code') === 'code' && reviewFull) {
       throw err(409, 'REVIEW_WIP_LIMIT', 'Review queue is full');
@@ -439,6 +461,96 @@ async function claimTicket(db, opts) {
 async function assignTicket(db, opts) {
   if (!opts.ticketId || !opts.assignedBy) throw err(400, 'BAD_REQUEST', 'ticketId and assignedBy required');
   return claimInternal(db, { ...opts, balanceOverride: !!opts.balanceOverride });
+}
+
+async function reassignLiveTicket(db, { workspaceId, ticketId, botId, assignedBy, nowMs = Date.now() }) {
+  if (!ticketId || !botId || !assignedBy) throw err(400, 'BAD_REQUEST', 'ticketId, botId, and assignedBy required');
+  const fencingToken = newFencingToken();
+  const leaseId = crypto.randomBytes(12).toString('hex');
+  return db.runTransaction(async (tx) => {
+    const ticketRef = db.doc(P.ticket(workspaceId, ticketId));
+    const ticketSnap = await tx.get(ticketRef);
+    if (!ticketSnap.exists) throw err(404, 'NOT_FOUND', 'Ticket not found');
+    const ticket = ticketSnap.data();
+    if (!canAccessTicket({ type: 'human', id: assignedBy }, ticket)) throw err(404, 'NOT_FOUND', 'Ticket not found');
+    const sourceBotId = ticket.assigneeBotId || null;
+    const sourceStatusRef = sourceBotId ? db.doc(P.botStatus(workspaceId, sourceBotId)) : null;
+    const sourceStatusSnap = sourceStatusRef ? await tx.get(sourceStatusRef) : null;
+    const sourceStatus = sourceStatusSnap && sourceStatusSnap.exists
+      ? await resolveBotStatus(db, workspaceId, sourceBotId, sourceStatusSnap.data(), tx)
+      : null;
+    const target = await loadWorkspaceBundle(tx, db, workspaceId, botId);
+    const { pools, statuses } = await loadPoolsAndBots(tx, db, workspaceId);
+    const depSnaps = await readDependencies(tx, db, workspaceId, [ticket]);
+    const sourceHoldsThis = !!(sourceStatus && sourceStatus.activeTicketId === ticketId);
+    const sourceTicketSnap = sourceHoldsThis ? ticketSnap : null;
+    const liveTarget = statuses[botId] ? statuses[botId].data : target.status;
+    const targetBusy = busyWithLiveLease(liveTarget, nowMs) && !(sourceHoldsThis && sourceBotId === botId);
+    if (targetBusy) throw err(409, 'BOT_BUSY', 'Bot already holds an active ticket or review');
+    const targetPool = pools[target.bot.accountId];
+    assertClaimTarget({
+      ticket: { id: ticketId, ...ticket },
+      bot: { id: botId, ...target.bot },
+      depSnaps, pool: targetPool, allowInProgress: sourceHoldsThis, ignoreAssignee: true,
+    });
+    if (!sourceHoldsThis && ticket.status === 'in_progress') throw err(409, 'TICKET_NOT_CLAIMABLE', 'Ticket is not claimable');
+    const reviewSettings = settingsOf(target.ws);
+    const reviewFull = (target.ws.reviewCount || 0) >= (target.ws.reviewWipLimit || reviewSettings.reviewWipLimit);
+    if ((ticket.kind || 'code') === 'code' && reviewFull) throw err(409, 'REVIEW_WIP_LIMIT', 'Review queue is full');
+    if (sourceHoldsThis) {
+      releaseLeaseInTx(tx, db, {
+        workspaceId, botId: sourceBotId, status: sourceStatus, ticketSnap: sourceTicketSnap, pools, nowMs,
+        reason: 'reassigned by owner', markInterrupted: false, blockTicket: false, notifyOwner: false, ws: target.ws,
+      });
+    } else {
+      tx.set(ticketRef, {
+        status: ticket.status === 'in_progress' ? 'ready' : ticket.status,
+        assigneeBotId: null, updatedAt: new Date(nowMs), version: (ticket.version || 1) + 1,
+      }, { merge: true });
+    }
+    const settings = settingsOf(target.ws);
+    const attemptNumber = ((ticket.attempt && ticket.attempt.number) || 0) + 1;
+    const leaseMs = leaseMsOf(settings);
+    const maxMs = (settings.maxLeaseMinutes || 240) * 60000;
+    const expiresAt = new Date(nowMs + leaseMs);
+    const maxUntil = new Date(nowMs + maxMs);
+    const branch = `bot/${ticket.key}/attempt-${attemptNumber}`;
+    const attempt = {
+      number: attemptNumber, leaseId, botId, branch, baseCommit: ticket.targetBranch || 'main',
+      startedAt: new Date(nowMs),
+    };
+    tx.set(ticketRef, {
+      status: 'in_progress', assigneeBotId: botId, interrupted: false, waitingForReviewSlot: false,
+      attempt, updatedAt: new Date(nowMs), version: (ticket.version || 1) + 2,
+    }, { merge: true });
+    const personalWork = isPersonalTicket(ticket);
+    tx.set(target.statusRef, {
+      activeTicketId: personalWork ? PERSONAL_MARKER : ticketId,
+      activeReviewTicketId: null,
+      leaseId: personalWork ? null : leaseId,
+      leaseKind: 'work',
+      leaseExpiresAt: expiresAt, leaseMaxUntil: maxUntil, lastHeartbeatAt: new Date(nowMs),
+      lastProgressAt: new Date(nowMs), state: 'working', updatedAt: new Date(nowMs),
+      version: (liveTarget.version || 1) + 1, accountId: target.bot.accountId,
+    }, { merge: true });
+    tx.set(db.doc(P.botWorkSecret(workspaceId, botId)), {
+      workspaceId, botId, activeTicketId: ticketId, leaseId, updatedAt: new Date(nowMs),
+    });
+    tx.set(db.doc(P.lease(workspaceId, leaseId)), {
+      workspaceId, leaseId, ticketId, botId, accountId: target.bot.accountId, kind: 'work',
+      attempt: attemptNumber, status: 'active', expiresAt, maxUntil, createdAt: new Date(nowMs),
+      updatedAt: new Date(nowMs), version: 1, balanceOverride: true, assignedBy,
+    });
+    tx.set(db.doc(P.leaseSecret(leaseId)), {
+      workspaceId, leaseId, ticketId, botId, attempt: attemptNumber,
+      fencingTokenHash: hashToken(fencingToken), status: 'active', expiresAt, maxUntil, createdAt: new Date(nowMs),
+    });
+    if (targetPool) applyPoolDelta(tx, targetPool, { activeDelta: 1, idleRemove: botId, nowMs });
+    return {
+      ticketId, key: ticket.key, attempt: attemptNumber, leaseId, fencingToken,
+      branch, leaseExpiresAt: expiresAt.toISOString(), leaseMaxUntil: maxUntil.toISOString(),
+    };
+  });
 }
 
 async function heartbeat(db, { workspaceId, botId, leaseId, attempt, fencingToken, nowMs = Date.now() }) {
@@ -605,6 +717,6 @@ async function forceRelease(db, { workspaceId, botId, nowMs = Date.now(), reason
 }
 
 module.exports = {
-  claimNext, claimTicket, assignTicket, heartbeat, releaseLease, expireLease, sweepExpired, forceRelease,
+  claimNext, claimTicket, assignTicket, reassignLiveTicket, heartbeat, releaseLease, expireLease, sweepExpired, forceRelease,
   assertLease, leaseExpired, payloadHash, PRIORITY_RANK, sortTickets, resolveBotStatus, PERSONAL_MARKER,
 };

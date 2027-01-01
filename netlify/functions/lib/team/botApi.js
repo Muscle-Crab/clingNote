@@ -10,6 +10,7 @@ const github = require('./github');
 const messages = require('./messages');
 const { canAccessTicket, loadAccessibleTicket } = require('./access');
 const { deliverOutbox } = require('./notifySend');
+const jira = require('./jira');
 
 async function maybeDeliver(db) {
   try { await deliverOutbox(db); } catch (e) { /* delivery stays best-effort and gated */ }
@@ -89,12 +90,26 @@ async function loadBotTicket(db, workspaceId, ticketId, botId) {
   return loadAccessibleTicket(db, workspaceId, ticketId, { type: 'bot', id: botId });
 }
 
+async function visibleBotChildIds(db, workspaceId, botId, childIds) {
+  const visible = [];
+  for (const childId of childIds || []) {
+    const child = await db.doc(P.ticket(workspaceId, childId)).get();
+    if (child.exists && botCanSeeTicket(child.data(), botId)) visible.push(childId);
+  }
+  return visible;
+}
+
 async function listTickets(db, auth, query = {}) {
   requireScope(auth.scopes, 'tickets:read');
   const snap = await db.collection(P.tickets(auth.workspaceId)).get();
+  const byId = Object.fromEntries(snap.docs.map((d) => [d.id, d.data()]));
   let rows = snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((t) => botCanSeeTicket(t, auth.botId));
   if (query.status) rows = rows.filter((t) => t.status === query.status);
   if (query.important === '1' || query.important === true) rows = rows.filter((t) => t.important);
+  rows = rows.map((t) => ({
+    ...t,
+    childIds: (t.childIds || []).filter((childId) => byId[childId] && botCanSeeTicket(byId[childId], auth.botId)),
+  }));
   return { tickets: rows };
 }
 
@@ -102,7 +117,8 @@ async function getTicket(db, auth, ticketId) {
   requireScope(auth.scopes, 'tickets:read');
   const snap = await loadBotTicket(db, auth.workspaceId, ticketId, auth.botId);
   const handoffs = await db.collection(P.handoffs(auth.workspaceId, ticketId)).get();
-  return { ticket: { id: snap.id, ...snap.data() }, handoffs: handoffs.docs.map((d) => ({ id: d.id, ...d.data() })) };
+  const childIds = await visibleBotChildIds(db, auth.workspaceId, auth.botId, snap.data().childIds);
+  return { ticket: { id: snap.id, ...snap.data(), childIds }, handoffs: handoffs.docs.map((d) => ({ id: d.id, ...d.data() })) };
 }
 
 async function claimNext(db, auth, { idempotencyKey, nowMs }) {
@@ -134,9 +150,12 @@ async function handoff(db, auth, { leaseId, attempt, fencingToken, idempotencyKe
     workspaceId: auth.workspaceId, botId: auth.botId, leaseId, attempt, fencingToken, idempotencyKey,
     handoff: note, nowMs,
   });
+  const toBotId = note && (note.toBotId || note.nextBotId);
+  if (toBotId) await jira.handoffToBot(db, { workspaceId: auth.workspaceId, botId: auth.botId, toBotId, ticketId: result.ticketId, nowMs });
+  else await jira.automateHandoffReview(db, { workspaceId: auth.workspaceId, ticketId: result.ticketId, nowMs });
   await writeAudit(db, { workspaceId: auth.workspaceId, actorType: 'bot', actorId: auth.botId, actorName: auth.bot.displayName, action: 'ticket.handoff', ticketId: result.ticketId, nowMs });
   await maybeDeliver(db);
-  return result;
+  return { ...result, toBotId: toBotId || null };
 }
 
 async function updateTicket(db, auth, { ticketId, leaseId, attempt, fencingToken, patch, nowMs }) {
@@ -179,9 +198,11 @@ async function createTicket(db, auth, { fields, nowMs }) {
   requireScope(auth.scopes, 'tickets:write');
   if (auth.bot.role === 'viewer') throw err(403, 'NOT_ELIGIBLE', 'Viewer bots cannot create tickets');
   const ticketId = `t_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
-  const ticket = await model.createTicket(db, {
+  const safe = allowBotCreateFields(fields);
+  const ticket = await jira.createLinkedTicket(db, {
     workspaceId: auth.workspaceId, ticketId, projectId: 'cn', nowMs,
-    fields: { ...allowBotCreateFields(fields), reporterId: auth.botId },
+    caller: { type: 'bot', id: auth.botId },
+    fields: { ...safe, reporterId: auth.botId },
   });
   await writeAudit(db, { workspaceId: auth.workspaceId, actorType: 'bot', actorId: auth.botId, actorName: auth.bot.displayName, action: 'ticket.create', ticketId, nowMs });
   return { ticketId, ticket };

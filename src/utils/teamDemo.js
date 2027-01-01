@@ -17,4 +17,5 @@ export const TEAM_DEMO = {
     { id: 't5', key: 'CN-5', title: 'Pilot notes', goal: 'Write the Crabby pilot checklist.', status: 'done', priority: 'normal', blocked: false, important: false, assigneeBotId: null, acceptanceCriteria: ['Checklist stored'], outOfScope: 'Final repo choice', stopIf: '', repo: 'Muscle-Crab/clingNote' },
     { id: 't6', key: 'CN-6', title: 'Confirm pilot repo', goal: 'Default is Muscle-Crab/clingNote until Dalton names another repo.', status: 'ready', priority: 'normal', blocked: false, important: false, assigneeBotId: null, acceptanceCriteria: ['Repo stored on the workspace'], outOfScope: '', stopIf: '', repo: 'Muscle-Crab/clingNote' },
   ],
+  dashboard: { open: 5, review: 1, blocked: 0, working: 1 },
 };
