@@ -103,7 +103,7 @@ import { teamApi } from '@/composables/useTeam';
 import { TEAM_DEMO } from '@/utils/teamDemo';
 
 const route = useRoute();
-const demo = computed(() => route.query.demo === '1' || route.path === '/__mock/team');
+const demo = computed(() => process.env.NODE_ENV === 'development' && route.path === '/__mock/team');
 const busy = ref(false);
 const error = ref('');
 const workspaceId = ref('');
