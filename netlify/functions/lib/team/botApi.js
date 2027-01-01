@@ -447,6 +447,14 @@ async function route(db, auth, { method, path, query, body, headers, nowMs = Dat
       author: { id: auth.botId, type: 'bot', name: auth.bot.displayName },
     });
   }
+  if (method === 'POST' && p === '/prs/merge-check') {
+    requireScope(auth.scopes, 'prs:write');
+    return github.requestMerge(db, { workspaceId: auth.workspaceId, prId: body && body.prId, botId: auth.botId });
+  }
+  if (method === 'POST' && p === '/prs/record-merge') {
+    requireScope(auth.scopes, 'prs:write');
+    return github.recordMerge(db, { workspaceId: auth.workspaceId, prId: body && body.prId, sha: body && body.sha, botId: auth.botId, nowMs });
+  }
   if (method === 'POST' && p === '/prs/sync') {
     requireScope(auth.scopes, 'prs:write');
     return github.syncPullRequest(db, {

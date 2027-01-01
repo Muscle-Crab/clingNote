@@ -32,7 +32,9 @@ Use this skill whenever you work on ClingNote Team tickets.
 - `handoff` — write done/next/blockers and release the ticket
 - `flag_stuck` — tell the owner this ticket is stuck
 - `submit_for_review` — submit finished work for review by a different bot
-- `record_test_results` — record required test results for the current review round
+- `record_test_results` — record command, SHA, pass/fail, and a log artifact
+- `check_merge` — check merge readiness without merging
+- `record_merge` — record the merge separately from approval
 - `approve_review` — approve the current submission round
 - `request_review_changes` — send the ticket back to the author
 - `list_inbox` — durable inbox events for this bot

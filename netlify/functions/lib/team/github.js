@@ -150,6 +150,9 @@ async function syncPullRequest(db, { workspaceId, prId, snapshot, botId = null, 
     reviewStatus: (snapshot && snapshot.reviewStatus) || current.reviewStatus,
     merged: verified ? !!verified.merged : !!current.merged,
     headSha: (verified && verified.head && verified.head.sha) || (snapshot && (snapshot.headSha || snapshot.sha)) || current.headSha || null,
+    liveHeadSha: (verified && verified.head && verified.head.sha) || current.liveHeadSha || null,
+    ciStatus: (snapshot && snapshot.ciStatus) || current.ciStatus || null,
+    previewStatus: (snapshot && snapshot.previewStatus) || current.previewStatus || null,
     risky: risk.risky,
     riskReasons: risk.reasons,
     updatedAt: new Date(nowMs),
@@ -232,14 +235,55 @@ async function requestMerge(db, { workspaceId, prId, botId = null }) {
   }
   const gate = canMerge(pr, settings.mergeApproval, review);
   if (!gate.ok) throw err(409, 'MERGE_BLOCKED', gate.reason);
+  const live = pr.liveHeadSha || pr.headSha || null;
+  if (pr.ticketId) {
+    const ticketSnap = await db.doc(P.ticket(workspaceId, pr.ticketId)).get();
+    const ticket = ticketSnap.exists ? ticketSnap.data() : {};
+    if (ticket.reviewApprovedSha && live && ticket.reviewApprovedSha !== live) {
+      throw err(409, 'MERGE_BLOCKED', 'stale-review-approval');
+    }
+  }
+  const preview = pr.previewStatus || pr.ciStatus || null;
+  if (preview && preview !== 'success' && preview !== 'ready') throw err(409, 'MERGE_BLOCKED', 'ci-not-green');
+  const projectId = 'cn';
+  const lockRef = db.doc(P.project(workspaceId, projectId));
+  const lockSnap = await lockRef.get();
+  const lockUntil = lockSnap.exists && lockSnap.data().mergeLockUntil
+    ? (lockSnap.data().mergeLockUntil.toMillis ? lockSnap.data().mergeLockUntil.toMillis() : new Date(lockSnap.data().mergeLockUntil).getTime())
+    : 0;
+  if (lockUntil > Date.now() && lockSnap.data().mergeLockPrId !== prId) {
+    throw err(409, 'MERGE_LOCKED', 'Another merge holds this project lock');
+  }
+  await lockRef.set({ mergeLockPrId: prId, mergeLockUntil: new Date(Date.now() + 10 * 60 * 1000) }, { merge: true });
   if (process.env.TEAM_ALLOW_MERGE !== '1') {
     return { merged: false, allowed: true, reason: 'TEAM_ALLOW_MERGE is off; GitHub merge was not called' };
   }
   throw err(403, 'MERGE_DISABLED', 'This run never merges pull requests');
 }
 
+async function recordMerge(db, { workspaceId, prId, sha, botId = null, nowMs = Date.now() }) {
+  const snap = await db.doc(P.pr(workspaceId, prId)).get();
+  if (!snap.exists) throw err(404, 'NOT_FOUND', 'PR link not found');
+  const pr = snap.data();
+  if (!sha) throw err(400, 'BAD_REQUEST', 'Merged commit SHA required');
+  await db.doc(P.pr(workspaceId, prId)).set({
+    merged: true, mergedSha: sha, mergedAt: new Date(nowMs), updatedAt: new Date(nowMs),
+  }, { merge: true });
+  if (pr.ticketId) {
+    await db.doc(P.ticket(workspaceId, pr.ticketId)).set({
+      mergedSha: sha, mergedAt: new Date(nowMs), updatedAt: new Date(nowMs),
+    }, { merge: true });
+  }
+  await db.doc(P.project(workspaceId, 'cn')).set({ mergeLockPrId: null, mergeLockUntil: null }, { merge: true });
+  await writeAudit(db, {
+    workspaceId, actorType: botId ? 'bot' : 'system', actorId: botId || 'merge',
+    action: 'pr.merge_recorded', ticketId: pr.ticketId || null, detail: { prId, sha }, nowMs,
+  });
+  return { ok: true, merged: true, sha, recordedSeparately: true };
+}
+
 module.exports = {
-  classifyRisk, saveBotGithubToken, linkPullRequest, syncPullRequest, approveMerge, canMerge, requestMerge, assertPrTicketAccess,
+  classifyRisk, saveBotGithubToken, linkPullRequest, syncPullRequest, approveMerge, canMerge, requestMerge, recordMerge, assertPrTicketAccess,
   ownerMergeApprovalOn, reviewApprovalOf,
   canonicalPrUrl, safeGithubPrUrl, encryptToken, decryptToken,
 };
