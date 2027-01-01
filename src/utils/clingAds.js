@@ -23,6 +23,9 @@ export const ADMOB_LIVE_IDS = Object.freeze({
   iosApp: 'ca-app-pub-3201106649415125~3980471867',
   iosBanner: 'ca-app-pub-3201106649415125/3746190654',
   iosInterstitial: 'ca-app-pub-3201106649415125/1120027319',
+  // Rewarded interstitial for the task-creation milestone (utils/clingRewarded.js), created in AdMob Dec 30 2026. Empty only if unset;
+  // while empty, the milestone keeps the plain interstitial above.
+  iosRewardedInterstitial: 'ca-app-pub-3201106649415125/4241433531',
 });
 
 export const TASKS_PER_AD = 3;
@@ -45,6 +48,8 @@ let clock = () => Date.now();
 let lastFullScreenAt = null;
 let closedCount = 0;
 let lastPromptAt = null;
+let adsAllowedCheck = null; // set by useAdEligibility: true only for a confirmed free user
+export function setAdAllowedCheck(fn) { adsAllowedCheck = typeof fn === 'function' ? fn : null; }
 let busyCheck = () => false; // set by the layer: true while typing / modal / focus / excluded route
 
 export function setBusyCheck(fn) { busyCheck = typeof fn === 'function' ? fn : () => false; }
@@ -59,7 +64,8 @@ export function noteTaskCreated(eligible = true) {
 }
 
 export function canShowFullScreen(now = clock()) {
-  if (adsState.value.fullScreen || adsState.value.stopPrompt) return false;
+  if (adsAllowedCheck && !adsAllowedCheck()) return false;
+  if (adsState.value.fullScreen || adsState.value.stopPrompt || appOpenHeld) return false;
   if (busyCheck()) return false;
   if (lastFullScreenAt != null && now - lastFullScreenAt < MIN_FULLSCREEN_GAP_MS) return false;
   return true;
@@ -83,6 +89,27 @@ export function requestTimedPopup() {
   return true;
 }
 
+// Daily App Open ad: shares this full-screen lock and gap. It holds a separate flag so the ad layer never
+// renders its placeholder or starts an interstitial for it.
+let appOpenHeld = false;
+export function appOpenBlockedByFullScreen(now = clock()) {
+  if (appOpenHeld || adsState.value.fullScreen || adsState.value.stopPrompt) return true;
+  if (lastFullScreenAt != null && now - lastFullScreenAt < MIN_FULLSCREEN_GAP_MS) return true;
+  return false;
+}
+export function appOpenOtherFullScreenShowing() { return !!adsState.value.fullScreen || !!adsState.value.stopPrompt; }
+export function appOpenInGap(now = clock()) { return lastFullScreenAt != null && now - lastFullScreenAt < MIN_FULLSCREEN_GAP_MS; }
+export function acquireAppOpenFullScreen() {
+  if (appOpenBlockedByFullScreen()) return false;
+  appOpenHeld = true;
+  return true;
+}
+export function releaseAppOpenFullScreen(shown) {
+  if (!appOpenHeld) return;
+  appOpenHeld = false;
+  if (shown) lastFullScreenAt = clock();
+}
+
 export function shouldShowStopAdsPrompt(closed, lastAt, now, isPaid) {
   if (isPaid) return false;
   if (closed < 1 || closed % 2 === 0) return false;
@@ -94,10 +121,16 @@ export function closeFullScreen(isPaid = false) {
   if (!adsState.value.fullScreen) return false;
   closedCount += 1;
   const now = clock();
+  lastFullScreenAt = now; // the gap between full-screen ads starts when this one closes
   const show = shouldShowStopAdsPrompt(closedCount, lastPromptAt, now, isPaid);
   if (show) lastPromptAt = now;
   adsState.value = { ...adsState.value, fullScreen: null, stopPrompt: show };
   return show;
+}
+
+/** End a full-screen moment without counting it as a closed ad (declined, failed, skipped or purchased). */
+export function skipFullScreenAd() {
+  if (adsState.value.fullScreen) { lastFullScreenAt = clock(); adsState.value = { ...adsState.value, fullScreen: null }; }
 }
 
 export function dismissStopPrompt() { adsState.value = { ...adsState.value, stopPrompt: false }; }
@@ -109,5 +142,6 @@ export function __resetAdsForTests(c) {
   clock = c || (() => Date.now());
   lastFullScreenAt = null; closedCount = 0; lastPromptAt = null; busyCheck = () => false;
   adsState.value = { fullScreen: null, stopPrompt: false, pending: null };
+  appOpenHeld = false;
   writeCreationCount(0);
 }

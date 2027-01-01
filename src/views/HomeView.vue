@@ -384,6 +384,7 @@ import SessionEndPrompt from '@/components/home/SessionEndPrompt.vue';
 import { endPrompt } from '@/utils/sessionFlow';
 import { sessionApps } from '@/utils/sessionApps';
 import { turnOffBlocked, TURN_OFF_BLOCKED_MSG } from '@/utils/appLockDebt';
+import { rewardBonus } from '@/utils/clingRewarded';
 import { vaultView, startPlan, stopWindows, unlockCelebration, freshUnlocks, vaultTimerPlan, vaultSessionReset, releaseUntilMs } from '@/utils/pointsVault';
 import { decideShield, endedGoalMet } from '@/utils/sessionShield';
 import { releaseKeyOf, readRelease, writeRelease, releasedFor } from '@/utils/sessionRelease';
@@ -4625,7 +4626,7 @@ const hydrateVaultReport = async () => {
 const sessionPriceCap = computed(() => { const frozen = displayedSessionGoal(eh.lock.value, 0); if (frozen > 0) return frozen; const t = sessionGate.value && Number(sessionGate.value.target); return t > 0 ? t : 0; });
 hydrateVaultReport();
 const gpVault = computed(() => { if (!lockAvailable() || !isViewingToday.value) return null;
-  return vaultView({ apps: vaultData.value.apps || [], days: vaultData.value.days || {}, todayYmd: localDateStr(), points: dayVaultPoints.value, priceCap: sessionPriceCap.value,
+  return vaultView({ apps: vaultData.value.apps || [], days: vaultData.value.days || {}, todayYmd: localDateStr(), points: dayVaultPoints.value, bonusMin: rewardBonus.value, priceCap: sessionPriceCap.value,
     report: vaultReport.value, debt: false, windows: vaultWindows.value, nowMs: vaultNow.value, wait: eh.wait && eh.wait.value, bought: vaultBought.value, accessOpen: true }); });
 const vaultSessionId = () => { const l = eh.lock.value; if (!eh.running.value || !l || !l.startMs) return ''; return `${l.dayKey || ''}#${Number(l.index) || 0}:${l.startMs}`; };
 const loadVaultSession = () => { try { return localStorage.getItem(VAULT_SESSION_KEY) || ''; } catch (e) { return ''; } };
