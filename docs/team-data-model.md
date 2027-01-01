@@ -1,0 +1,69 @@
+# ClingNote Team data model
+
+Hidden Team section for ClingNote. Personal tasks, streaks, pals, and community data stay in their existing collections. Team data uses the `bot*` namespace and nested `botWorkspaces` documents.
+
+This note covers the first slice: workspaces, members and bots, tickets, claims/leases, hashed tokens, and notification outbox records. It does not add the Team UI, REST/MCP surface, GitHub sync, or notification delivery.
+
+## Access
+
+- Humans sign in with the existing Firebase Auth session and **read** workspaces they belong to.
+- All Team **writes** go through Netlify server code using the Admin SDK (`netlify/functions/lib/team/`).
+- Bots never receive Firebase credentials. A bot presents a per-workspace bearer token (`cnbot_…`). The server stores only the SHA-256 hash, a display prefix, scopes, expiry, and revocation state.
+- Key, pairing, invite, webhook, fencing-secret, idempotency, outbox, and digest collections are unreadable from clients.
+
+Human member documents use the Firebase uid as the document id so rules can check `botWorkspaces/{w}/members/{uid}` in one lookup. Bot member ids are separate (`bot_general`, `bot_helper`).
+
+## Collections
+
+| Path | Purpose | Client |
+| --- | --- | --- |
+| `botWorkspaces/{w}` | Name, owner, settings, Review cap/count, notification policy, pilot bots | Member read |
+| `botWorkspaces/{w}/members/{m}` | Human or bot membership, role, role card, account/pool, status | Member read |
+| `botWorkspaces/{w}/projects/{p}` | Project key, counter, repositories, merge policy | Member read |
+| `botWorkspaces/{w}/tickets/{t}` | Template fields, status, assignee, attempt metadata | Member read |
+| `botWorkspaces/{w}/tickets/{t}/handoffs/{h}` | Append-only done / next / blockers | Member read |
+| `botWorkspaces/{w}/botStatus/{botId}` | Live state, active ticket, lease expiry, heartbeat | Member read |
+| `botWorkspaces/{w}/pools/{accountId}` | Per-account active/idle counts for balancing | Member read |
+| `botWorkspaces/{w}/leases/{leaseId}` | Lease metadata without the fencing token | Member read |
+| `botUserWorkspaces/{uid}/workspaces/{w}` | A human's workspace list | Owner read |
+| `botApiKeys/{sha256}` | Hashed bot tokens | Server only |
+| `botPairings/{sha256}`, `botInvites/{sha256}` | Short-lived pairing and invite hashes | Server only |
+| `botWebhookSecrets/{botId}` | Routine wake-up secrets | Server only |
+| `botLeaseSecrets/{leaseId}` | Fencing token hash | Server only |
+| `botIdempotency/{id}` | Mutation dedupe | Server only |
+| `botOutbox/{eventId}`, `botDigests/{id}` | Urgent vs digest notification records | Server only |
+
+`botStatus` and `pools` are nested under the workspace so two workspaces cannot share counters. The spec listed flat top-level paths and also said to scope those records to the workspace.
+
+## Claims and leases
+
+Implemented in `netlify/functions/lib/team/claims.js`.
+
+1. Mutating calls require an `Idempotency-Key`. The same caller and key return the original result; a different payload is a conflict.
+2. The claim transaction reads workspace, bot, pools, statuses, and candidate tickets first, then writes.
+3. Expired leases found during a claim are cleaned up in that transaction. A bot with a live lease gets `409 BOT_BUSY`.
+4. One active work ticket per bot. A live review assignment also counts as busy.
+5. Balancing: the next ticket goes to an idle bot whose account has the fewest active tickets. A bot on a busier account gets `409 NOT_YOUR_TURN`. The owner may override balancing on assign; a second ticket is still refused.
+6. A successful claim writes the ticket assignee, attempt `N`, branch `bot/CN-42/attempt-N`, lease, bot status, and pool counts together. The response includes a random fencing token. Only the hash is stored.
+7. Default lease is 45 minutes (allowed 30–60), with a 4 hour maximum per attempt. Heartbeats update `botStatus` only, at most once every 5 minutes, and never change the ticket version.
+8. Worker writes must present the current attempt and fencing token. Expired or revoked leases are rejected even before a sweep runs.
+9. Lease expiry returns the ticket to Ready with `interrupted`. Urgent tickets, or a second failure, become Blocked.
+
+Pilot defaults: General and Helper, one repository, human OK only on risky merges, daily digest plus urgent pings. Start events are written to the digest outbox; heartbeats never notify.
+
+## Owner decisions recorded in settings
+
+- `maxActiveTicketsPerBot: 1`
+- `balanceByAccount: true`
+- `mergeApproval: 'risky-only'` (migrations, security rules, auth, payments, deploy config, deletions, or large diffs; unknown diffs require a human)
+- Pilot bots: General and Helper
+- Notifications: `digest-plus-urgent`
+
+## Tests
+
+```
+npm run typecheck:team
+npm run test:team
+```
+
+Tests use the Firestore emulator and a `demo-*` project only. They do not publish rules or touch a live Firebase project.
