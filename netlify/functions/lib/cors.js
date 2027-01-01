@@ -10,7 +10,7 @@ const ALLOWED_ORIGINS = [
   'https://clingnote.netlify.app', // production site alias
 ];
 const ALLOW_METHODS = 'GET, POST, DELETE, OPTIONS';
-const ALLOW_HEADERS = 'Authorization, Content-Type';
+const ALLOW_HEADERS = 'Authorization, Content-Type, Idempotency-Key, X-Team-Lease, X-Team-Attempt, X-Team-Fencing';
 
 const allowedOrigins = () => ALLOWED_ORIGINS.concat(String(process.env.CORS_EXTRA_ORIGINS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean));
 const getHeader = (headers, name) => { const h = headers || {}; const k = Object.keys(h).find((x) => x.toLowerCase() === name); return k ? String(h[k]) : ''; };
