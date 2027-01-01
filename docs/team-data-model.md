@@ -79,6 +79,12 @@ Real iPhone checks:
 
 A photo or screenshot of notes can be extracted into draft tasks when `OPENAI_API_KEY` or `GEMINI_API_KEY` is set. `TEAM_PHOTO_IMPORT=0` turns photo import off. Without a key, paste the notes as text. Dalton reviews the drafts; accepted items go to the backlog with no auto-scheduling. Gmail to-do import is a follow-up.
 
+## v1 Jira features
+
+Already built before this slice: human roles owner/admin/member/viewer, bot roles worker/reviewer/viewer, review cap, ticket fields including parent and child ids, ranked claim order, and the All/Important/Blocked/Assigned filters.
+
+This slice adds owner role changes, bot-to-bot handoff with notes, owner reassignment of live work, child-ticket linking, backlog rank controls, an urgent filter, a compact owner dashboard, and a handoff-to-review automation that still respects the review cap.
+
 ## Tests
 
 ```

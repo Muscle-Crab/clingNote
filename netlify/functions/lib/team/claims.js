@@ -183,6 +183,8 @@ function sortTickets(tickets, botId) {
     if (aImp !== bImp) return aImp - bImp;
     const pr = (PRIORITY_RANK[a.data.priority] ?? 9) - (PRIORITY_RANK[b.data.priority] ?? 9);
     if (pr) return pr;
+    const rank = (a.data.rank || 0) - (b.data.rank || 0);
+    if (rank) return rank;
     return (toMs(a.data.createdAt) || 0) - (toMs(b.data.createdAt) || 0);
   });
 }

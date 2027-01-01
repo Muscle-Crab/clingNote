@@ -12,6 +12,7 @@ const github = require('./github');
 const messages = require('./messages');
 const personal = require('./personal');
 const taskLock = require('./taskLock');
+const jira = require('./jira');
 
 const err = (status, code, message) => Object.assign(new Error(message), { status, code });
 const clip = (s, n) => String(s || '').trim().slice(0, n);
@@ -103,6 +104,12 @@ async function board(db, { workspaceId, uid }) {
     bots: botRows,
     pools: pools.docs.map((d) => ({ id: d.id, ...d.data() })),
     columns: BOARD,
+    dashboard: {
+      open: ticketRows.filter((t) => t.status !== 'done').length,
+      review: ticketRows.filter((t) => t.status === 'in_review').length,
+      blocked: ticketRows.filter((t) => t.blocked).length,
+      working: botRows.filter((b) => b.activeTicketId).length,
+    },
   };
 }
 
@@ -113,6 +120,7 @@ async function createTicket(db, { workspaceId, uid, name, fields, nowMs = Date.n
   if (!title) throw err(400, 'BAD_REQUEST', 'Title required');
   const ticketId = `t_${id()}`;
   const labels = Array.isArray(fields.labels) ? fields.labels.filter((l) => l && l !== 'personal') : [];
+  if (fields.parentId) await loadHumanTicket(db, workspaceId, fields.parentId, uid);
   const ticket = await model.createTicket(db, {
     workspaceId, ticketId, projectId: fields.projectId || 'cn', nowMs,
     fields: {
@@ -121,6 +129,7 @@ async function createTicket(db, { workspaceId, uid, name, fields, nowMs = Date.n
       acceptanceCriteria: Array.isArray(fields.acceptanceCriteria) ? fields.acceptanceCriteria.map((x) => clip(x, 200)).filter(Boolean).slice(0, 20) : [],
     },
   });
+  if (fields.parentId) await jira.linkChild(db, workspaceId, fields.parentId, ticketId, { type: 'human', id: uid });
   await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: 'ticket.create', ticketId, nowMs });
   return { ticketId, ticket };
 }
@@ -322,6 +331,7 @@ async function ticketDetail(db, { workspaceId, uid, ticketId }) {
     ticket: { id: snap.id, ...snap.data() },
     handoffs: handoffs.docs.map((d) => ({ id: d.id, ...d.data() })),
     pr,
+    children: (ticket.childIds || []),
   };
 }
 
@@ -351,6 +361,10 @@ async function taskLockStatus(db, ctx) { return taskLock.taskLockStatus(db, ctx)
 async function setTaskLock(db, ctx) { return taskLock.setTaskLock(db, ctx); }
 async function completePersonal(db, ctx) { return taskLock.completePersonal(db, ctx); }
 async function emergencyUnlock(db, ctx) { return taskLock.emergencyUnlock(db, ctx); }
+async function setMemberRole(db, ctx) { return jira.setMemberRole(db, ctx); }
+async function reassignLive(db, ctx) { return jira.reassignLive(db, ctx); }
+async function rankTicket(db, ctx) { return jira.rankTicket(db, ctx); }
+async function ownerDashboard(db, ctx) { return jira.ownerDashboard(db, ctx); }
 
 const ACTIONS = {
   session, bootstrap, setPilotRepo, board, createTicket, updateTicket, moveTicket, setBlocked,
@@ -358,6 +372,7 @@ const ACTIONS = {
   setBotPaused, stopBot, ticketDetail, linkPr, approvePrMerge, saveGithubToken,
   postMessage, listMessages, listPersonal, createPersonal, importPersonal, acceptPersonalImport,
   taskLockStatus, setTaskLock, completePersonal, emergencyUnlock,
+  setMemberRole, reassignLive, rankTicket, ownerDashboard,
 };
 
 const IDENTITY_FIELDS = ['uid', 'email', 'name', 'emailVerified', 'email_verified', 'nowMs'];

@@ -10,6 +10,7 @@ const github = require('./github');
 const messages = require('./messages');
 const { canAccessTicket, loadAccessibleTicket } = require('./access');
 const { deliverOutbox } = require('./notifySend');
+const jira = require('./jira');
 
 async function maybeDeliver(db) {
   try { await deliverOutbox(db); } catch (e) { /* delivery stays best-effort and gated */ }
@@ -134,9 +135,12 @@ async function handoff(db, auth, { leaseId, attempt, fencingToken, idempotencyKe
     workspaceId: auth.workspaceId, botId: auth.botId, leaseId, attempt, fencingToken, idempotencyKey,
     handoff: note, nowMs,
   });
+  const toBotId = note && (note.toBotId || note.nextBotId);
+  if (toBotId) await jira.handoffToBot(db, { workspaceId: auth.workspaceId, botId: auth.botId, toBotId, ticketId: result.ticketId, nowMs });
+  else await jira.automateHandoffReview(db, { workspaceId: auth.workspaceId, ticketId: result.ticketId, nowMs });
   await writeAudit(db, { workspaceId: auth.workspaceId, actorType: 'bot', actorId: auth.botId, actorName: auth.bot.displayName, action: 'ticket.handoff', ticketId: result.ticketId, nowMs });
   await maybeDeliver(db);
-  return result;
+  return { ...result, toBotId: toBotId || null };
 }
 
 async function updateTicket(db, auth, { ticketId, leaseId, attempt, fencingToken, patch, nowMs }) {
@@ -179,10 +183,13 @@ async function createTicket(db, auth, { fields, nowMs }) {
   requireScope(auth.scopes, 'tickets:write');
   if (auth.bot.role === 'viewer') throw err(403, 'NOT_ELIGIBLE', 'Viewer bots cannot create tickets');
   const ticketId = `t_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  const safe = allowBotCreateFields(fields);
+  if (safe.parentId) await loadBotTicket(db, auth.workspaceId, safe.parentId, auth.botId);
   const ticket = await model.createTicket(db, {
     workspaceId: auth.workspaceId, ticketId, projectId: 'cn', nowMs,
-    fields: { ...allowBotCreateFields(fields), reporterId: auth.botId },
+    fields: { ...safe, reporterId: auth.botId },
   });
+  if (safe.parentId) await jira.linkChild(db, auth.workspaceId, safe.parentId, ticketId, { type: 'bot', id: auth.botId });
   await writeAudit(db, { workspaceId: auth.workspaceId, actorType: 'bot', actorId: auth.botId, actorName: auth.bot.displayName, action: 'ticket.create', ticketId, nowMs });
   return { ticketId, ticket };
 }
