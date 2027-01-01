@@ -1,6 +1,16 @@
 // Minimal MCP JSON-RPC wrapper over the bot REST handlers.
 const botApi = require('./botApi');
 
+const INSTRUCTIONS = [
+  'Work ticket-first on ClingNote Team.',
+  'Create a ticket with create_ticket or claim one with claim_next or claim_ticket before doing any work.',
+  'Keep one ticket at a time. Call get_current_ticket before claiming another.',
+  'Post progress with update_ticket, and leave done/next/blockers notes with handoff.',
+  'When the work is ready, set status to in_review with update_ticket.',
+  'Respect the ticket outOfScope and stopIf fields. If you hit a stop condition, call flag_stuck instead of continuing.',
+  'Heartbeat with heartbeat while you hold a lease.',
+].join(' ');
+
 const TOOLS = [
   { name: 'get_me', description: 'Return this bot identity, scopes, and live status.', inputSchema: { type: 'object', properties: {} } },
   { name: 'get_current_ticket', description: 'Read the ticket this bot currently holds, plus the latest handoff note.', inputSchema: { type: 'object', properties: {} } },
@@ -53,7 +63,12 @@ async function handleRpc(db, auth, message, nowMs = Date.now()) {
   const id = message && message.id != null ? message.id : null;
   const method = message && message.method;
   if (method === 'initialize') {
-    return rpcResult(id, { protocolVersion: '2024-11-05', serverInfo: { name: 'clingnote-team', version: '1.0.0' }, capabilities: { tools: {} } });
+    return rpcResult(id, {
+      protocolVersion: '2024-11-05',
+      serverInfo: { name: 'clingnote-team', version: '1.0.0' },
+      capabilities: { tools: {} },
+      instructions: INSTRUCTIONS,
+    });
   }
   if (method === 'tools/list') return rpcResult(id, { tools: TOOLS });
   if (method === 'notifications/initialized') return null;
@@ -70,4 +85,4 @@ async function handleRpc(db, auth, message, nowMs = Date.now()) {
   return rpcError(id, -32601, 'Method not found');
 }
 
-module.exports = { TOOLS, handleRpc, callTool };
+module.exports = { TOOLS, INSTRUCTIONS, handleRpc, callTool };
