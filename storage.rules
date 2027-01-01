@@ -1,25 +1,104 @@
 rules_version = '2';
-// Firebase Storage rules (clingnote-463b4). Community images only; everything else denied.
-// NOTE: the live bucket rules are not in this repo. Before deploying, compare with the console rules and keep anything
-// the existing app still needs (task_images/, task_files/, uploads/, mealImages/ are listed below as signed-in read/write).
+// Firebase Storage rules (clingnote-463b4).
+// NOTE: the live bucket rules are not in this repo. Before publishing, compare with the console rules.
+// New files live under users/{uid}/... (owner-only, except Room media which signed-in users may read).
+// Legacy folders stay writable by installed iOS builds, but only for objects whose name starts with the caller's uid.
 service firebase.storage {
   match /b/{bucket}/o {
-    // Community photos: compressed client-side to <= 1600px JPEG. Owner writes under their uid; signed-in users read.
-    match /community/{uid}/{fileName} {
-      allow read: if request.auth != null;
-      allow create: if request.auth != null && request.auth.uid == uid
-        && request.resource.size < 5 * 1024 * 1024
-        && request.resource.contentType.matches('image/(jpeg|png|webp)')
-        && fileName.matches('[A-Za-z0-9_.-]{1,80}');
+    function signedIn() { return request.auth != null; }
+    function isOwner(uid) { return signedIn() && request.auth.uid == uid; }
+    function isModerator() {
+      return signedIn()
+        && (request.auth.token.get('admin', false) == true
+          || (request.auth.token.get('email_verified', false) == true
+              && request.auth.token.get('email', '') == 'ds7513635@gmail.com'));
+    }
+    function validName(n) { return n.matches('[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}'); }
+    function sized(max) {
+      return request.resource.size > 0 && request.resource.size <= max;
+    }
+    function imageType() {
+      // HEIC/HEIF kept so iPhone camera picks still upload; SVG is excluded.
+      return request.resource.contentType in [
+        'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/heic', 'image/heif'
+      ];
+    }
+    function videoType() {
+      return request.resource.contentType in ['video/mp4', 'video/webm', 'video/quicktime'];
+    }
+    function docType() {
+      return request.resource.contentType in [
+        'application/pdf',
+        'application/msword',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'text/plain'
+      ];
+    }
+    function validFor(kind, maxImage) {
+      return (kind == 'task_images' && imageType() && sized(maxImage))
+        || (kind == 'task_files' && docType() && sized(maxImage))
+        || (kind == 'mealImages' && imageType() && sized(maxImage))
+        || (kind == 'uploads'
+            && ((imageType() && sized(5 * 1024 * 1024))
+                || (videoType() && sized(10 * 1024 * 1024 - 1))));
+    }
+    function legacyOwner(fileName) {
+      return signedIn() && fileName.split('_')[0] == request.auth.uid;
+    }
+    // Installed iOS builds still write original filenames and whatever MIME the WebView reports.
+    // Keep those uploads working, but reject HTML/SVG/script payloads and files at or above 10 MiB.
+    function legacyTypeOk() {
+      return request.resource.contentType != 'text/html'
+        && request.resource.contentType != 'image/svg+xml'
+        && request.resource.contentType != 'application/javascript'
+        && request.resource.contentType != 'text/javascript';
+    }
+    function legacySized() {
+      return request.resource.size > 0 && request.resource.size < 10 * 1024 * 1024;
+    }
+
+    // New files. Only the owner writes. Replacements create a new object.
+    match /users/{uid}/{kind}/{fileName} {
+      allow get: if kind in ['task_images', 'task_files', 'uploads', 'mealImages']
+        && (isOwner(uid) || (kind == 'uploads' && signedIn()));
+      allow list: if isOwner(uid);
+      allow create: if resource == null && isOwner(uid) && validName(fileName)
+        && validFor(kind, 5 * 1024 * 1024);
       allow update: if false;
-      allow delete: if request.auth != null && (request.auth.uid == uid
-        || (request.auth.token.email_verified == true && request.auth.token.email == 'ds7513635@gmail.com'));
+      allow delete: if (isOwner(uid) || (kind == 'uploads' && isModerator()))
+        && kind in ['task_images', 'task_files', 'uploads', 'mealImages'];
     }
-    // Existing app uploads (HomeView task attachments, Room chat, MealPlan): signed-in users, 10 MB.
-    match /{folder}/{fileName} {
-      allow read: if request.auth != null && folder in ['task_images', 'task_files', 'uploads', 'mealImages'];
-      allow write: if request.auth != null && folder in ['task_images', 'task_files', 'uploads', 'mealImages']
-        && (request.resource == null || request.resource.size < 10 * 1024 * 1024);
+
+    // Existing files: owner-only for private content; legacy Room media stays
+    // readable by signed-in users. Set legacy create to false once old iOS
+    // versions are retired.
+    match /{kind}/{fileName} {
+      allow get: if kind in ['task_images', 'task_files', 'uploads', 'mealImages']
+        && (legacyOwner(fileName) || (kind == 'uploads' && signedIn()));
+      allow list: if false;
+      allow create: if resource == null
+        && kind in ['task_images', 'task_files', 'uploads']
+        && legacyOwner(fileName)
+        && legacySized()
+        && legacyTypeOk();
+      allow update: if false;
+      allow delete: if kind in ['task_images', 'task_files', 'uploads', 'mealImages']
+        && (legacyOwner(fileName) || (kind == 'uploads' && isModerator()));
     }
+
+    // Community photos are no longer uploaded by the current app.
+    match /community/{uid}/{fileName} {
+      allow get: if signedIn();
+      allow create, update: if false;
+      allow delete: if isOwner(uid) || isModerator();
+    }
+
+    // Legacy avatars.
+    match /avatars/{fileName} {
+      allow get: if signedIn();
+      allow write: if false;
+    }
+
+    // All other paths: denied by default.
   }
 }

@@ -3,7 +3,6 @@ import { initializeFirestore, connectFirestoreEmulator } from 'firebase/firestor
 import { getAnalytics } from "firebase/analytics";
 import { getAuth, connectAuthEmulator, initializeAuth, browserLocalPersistence } from 'firebase/auth';
 import { isNative } from '@/utils/platform';
-import { getStorage } from "firebase/storage"; // Import Firebase Storage
 
 const firebaseConfig = {
     apiKey: "AIzaSyD0aH-KpmPalq4U-WCpt6OXeVuEkgdRo0Y",
@@ -28,6 +27,4 @@ const db = initializeFirestore(app, { ignoreUndefinedProperties: true });
 // localStorage persistence keeps Apple/Google/email sessions across launches.
 const auth = isNative() ? initializeAuth(app, { persistence: browserLocalPersistence }) : getAuth(app);
 if (EMU) { connectAuthEmulator(auth, `http://127.0.0.1:${process.env.VUE_APP_EMU_AUTH_PORT || 9099}`, { disableWarnings: true }); connectFirestoreEmulator(db, '127.0.0.1', Number(process.env.VUE_APP_EMU_FS_PORT || 8085)); }
-const storage = getStorage(app); // Initialize Storage
-
-export { app, auth, db, storage };
+export { app, auth, db };
