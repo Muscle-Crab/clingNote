@@ -69,8 +69,10 @@ async function postMessage(db, { workspaceId, channelId, author, text, attachmen
   };
   await ref.set(msg);
   await db.doc(P.channel(workspaceId, channelId)).set({ updatedAt: new Date(nowMs), lastText: body.slice(0, 140) }, { merge: true });
-  const auditTicketId = ticketId || ticketIdFromChannel(channelId);
-  await writeAudit(db, { workspaceId, actorType: author.type, actorId: author.id, actorName: author.name, action: 'message.post', ticketId: auditTicketId, detail: { channelId, mentions }, nowMs });
+  if (!String(channelId || '').startsWith('dm_')) {
+    const auditTicketId = ticketId || ticketIdFromChannel(channelId);
+    await writeAudit(db, { workspaceId, actorType: author.type, actorId: author.id, actorName: author.name, action: 'message.post', ticketId: auditTicketId, detail: { channelId, mentions }, nowMs });
+  }
   return { id: ref.id, ...msg };
 }
 

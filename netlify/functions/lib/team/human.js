@@ -75,12 +75,31 @@ async function board(db, { workspaceId, uid }) {
   if (!ws.exists) throw err(404, 'NOT_FOUND', 'Workspace not found');
   const ticketRows = tickets.docs.map((d) => ({ id: d.id, ...d.data() }))
     .filter((t) => !(t.labels || []).includes('personal') && canAccessTicket({ type: 'human', id: uid }, t));
+  const ticketById = Object.fromEntries(tickets.docs.map((d) => [d.id, d.data()]));
+  const botRows = [];
+  for (const d of bots.docs) {
+    const row = { id: d.id, ...d.data() };
+    let ticketId = row.activeTicketId;
+    if (ticketId === 'personal') {
+      const secret = await db.doc(P.botWorkSecret(workspaceId, d.id)).get();
+      ticketId = secret.exists ? secret.data().activeTicketId : null;
+      row.leaseId = secret.exists ? secret.data().leaseId : null;
+    }
+    const ticket = ticketId ? ticketById[ticketId] : null;
+    if (ticketId && (!ticket || ((ticket.labels || []).includes('personal') && !canAccessTicket({ type: 'human', id: uid }, ticket)))) {
+      row.activeTicketId = null;
+      row.leaseId = null;
+    } else if (ticketId) {
+      row.activeTicketId = ticketId;
+    }
+    botRows.push(row);
+  }
   return {
     workspace: { id: ws.id, ...ws.data() },
     me: member,
     members: members.docs.map((d) => ({ id: d.id, ...d.data() })),
     tickets: ticketRows,
-    bots: bots.docs.map((d) => ({ id: d.id, ...d.data() })),
+    bots: botRows,
     pools: pools.docs.map((d) => ({ id: d.id, ...d.data() })),
     columns: BOARD,
   };

@@ -568,9 +568,12 @@ service cloud.firestore {
         || teamTicketReadable(workspaceId, resource.data.ticketId);
     }
     function teamAuditReadable(workspaceId) {
-      return !('ticketId' in resource.data)
-        || resource.data.ticketId == null
-        || teamTicketReadable(workspaceId, resource.data.ticketId);
+      let channelId = resource.data.get('detail', {}).get('channelId', '');
+      return channelId.matches('dm_.*')
+        ? request.auth.uid in resource.data.get('participants', [])
+        : (!('ticketId' in resource.data)
+          || resource.data.ticketId == null
+          || teamTicketReadable(workspaceId, resource.data.ticketId));
     }
     function teamTicketDataReadable(data) {
       return !('personal' in data.get('labels', []))
@@ -663,6 +666,7 @@ service cloud.firestore {
     match /botOutbox/{id} { allow read, write: if false; }
     match /botDigests/{id} { allow read, write: if false; }
     match /botGithubTokens/{botId} { allow read, write: if false; }
+    match /botWorkSecrets/{id} { allow read, write: if false; }
     // ===== ClingNote Team (bot workspace) END =====
 
     // Default deny all other collections

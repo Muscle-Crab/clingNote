@@ -217,6 +217,36 @@ await step('linking or syncing a PR cannot move or read another member personal 
   if (!mergeAudit || mergeAudit.ticketId !== mine.id) throw new Error('personal PR approval audit missing ticketId');
 });
 
+await step('botStatus and the board hide a personal ticket id from other members', async () => {
+  const created = await dispatch(db, owner, { action: 'createPersonal', workspaceId, fields: { title: 'Secret chore', assignee: 'crabby' } });
+  await dispatch(db, owner, { action: 'moveTicket', workspaceId, ticketId: created.ticketId, status: 'ready' });
+  const issued = await dispatch(db, owner, { action: 'issueKey', workspaceId, botId: 'bot_crabby' });
+  const auth = await botApi.authenticate(db, issued.token);
+  const claimed = await botApi.route(db, auth, {
+    method: 'POST', path: `/tickets/${created.ticketId}/claim`, body: {},
+    headers: { 'idempotency-key': 'claim-personal-secret' },
+  });
+  const stored = (await db.doc(`botWorkspaces/${workspaceId}/botStatus/bot_crabby`).get()).data();
+  if (stored.activeTicketId !== 'personal') throw new Error('botStatus stored a personal ticket id');
+  if (stored.leaseId) throw new Error('botStatus stored a personal lease id');
+  if (stored.activeTicketId === created.ticketId || stored.leaseId === claimed.leaseId) throw new Error('botStatus leaked personal work ids');
+  const other = { uid: 'ZZPEROther', email: 'other@example.test', name: 'Other' };
+  await db.doc(`botWorkspaces/${workspaceId}/members/ZZPEROther`).set({ role: 'member' }, { merge: true });
+  const otherBoard = await dispatch(db, other, { action: 'board', workspaceId });
+  const otherBot = otherBoard.bots.find((b) => b.id === 'bot_crabby');
+  if (!otherBot || otherBot.activeTicketId === created.ticketId || otherBot.leaseId === claimed.leaseId) {
+    throw new Error('board leaked personal ticket or lease id');
+  }
+  const ownerBoard = await dispatch(db, owner, { action: 'board', workspaceId });
+  const ownerBot = ownerBoard.bots.find((b) => b.id === 'bot_crabby');
+  if (!ownerBot || ownerBot.activeTicketId !== created.ticketId) throw new Error('owner board hid their own personal work');
+  await botApi.route(db, auth, {
+    method: 'POST', path: '/handoff',
+    body: { leaseId: claimed.leaseId, attempt: claimed.attempt, fencingToken: claimed.fencingToken, handoff: { done: 'Secret done', next: 'Owner review', blockers: '' } },
+    headers: { 'idempotency-key': 'handoff-personal-secret' },
+  });
+});
+
 await step('bots cannot read personal tickets unless assigned to them', async () => {
   const issued = await dispatch(db, owner, { action: 'issueKey', workspaceId, botId: 'bot_crabby' });
   const auth = await botApi.authenticate(db, issued.token);
