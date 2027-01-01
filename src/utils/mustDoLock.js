@@ -30,3 +30,21 @@ export async function liftMustDoLock() {
   if (status && (status.openMustDos || []).length) return status;
   return status;
 }
+
+export async function clearEmergencyAfterAppPick() {
+  const { auth } = await import('@/firebaseConfig');
+  if (!auth.currentUser) return { ok: true, skipped: true };
+  let last;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const session = await teamApi('session');
+      const ws = (session.workspaces || [])[0];
+      if (!ws) return { ok: true, skipped: true };
+      await teamApi('noteLockAppsChanged', { workspaceId: ws.id || ws.workspaceId });
+      return { ok: true };
+    } catch (e) {
+      last = e;
+    }
+  }
+  throw last;
+}

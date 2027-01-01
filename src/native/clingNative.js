@@ -11,7 +11,16 @@ export const lockAvailable = () => avail('ClingLock');
 export const clingLock = {
   requestAuthorization: safe('ClingLock', Lock, (p) => p.requestAuthorization(), { status: 'unsupported' }),
   status: safe('ClingLock', Lock, (p) => p.status(), { authorization: 'unsupported', locked: false, selectionCount: 0 }),
-  pickApps: safe('ClingLock', Lock, (p, o) => p.pickApps(o || {}), { saved: false }), // { session: true }: seeded with the last-used selection
+  // { session: true }: seeded with the last-used selection. A saved selection clears any pending must-do emergency start.
+  pickApps: async (o) => {
+    const pick = safe('ClingLock', Lock, (p, opts) => p.pickApps(opts || {}), { saved: false });
+    const result = await pick(o);
+    if (result && result.saved) {
+      const { clearEmergencyAfterAppPick } = await import('@/utils/mustDoLock');
+      await clearEmergencyAfterAppPick();
+    }
+    return result;
+  },
   // Not wrapped in safe(): a schedule failure must reach the caller. Resolves { locked, monitor: 'ok' | 'failed: ...' }.
   startLock: async (untilMs, label = '', opts = {}) => {
     if (!avail('ClingLock')) return { locked: false, monitor: 'unavailable' };
