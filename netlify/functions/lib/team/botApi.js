@@ -226,6 +226,7 @@ async function route(db, auth, { method, path, query, body, headers, nowMs = Dat
   if (method === 'GET' && p === '/messages') {
     requireScope(auth.scopes, 'messages:read');
     const channelId = (query && query.channelId) || 'general';
+    await messages.assertChannelAccess(db, auth.workspaceId, channelId, auth.botId);
     return { channelId, messages: await messages.listMessages(db, { workspaceId: auth.workspaceId, channelId }) };
   }
   if (method === 'POST' && p === '/messages') {
