@@ -601,6 +601,9 @@ service cloud.firestore {
         allow get: if teamHumanMember(workspaceId) && teamTicketDataReadable(resource.data);
         allow list: if false;
         allow write: if false;
+        match /checkpoints/{checkpointId} {
+          allow read, write: if false;
+        }
         match /handoffs/{handoffId} {
           allow get: if teamTicketReadable(workspaceId, ticketId);
           allow list: if false;

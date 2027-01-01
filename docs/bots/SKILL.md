@@ -36,6 +36,8 @@ Use this skill whenever you work on ClingNote Team tickets.
 - `request_review_changes` — send the ticket back to the author
 - `list_inbox` — durable inbox events for this bot
 - `ack_inbox` — acknowledge one inbox event by id
+- `checkpoint` — save progress without releasing the ticket
+- `resume_ticket` — resume the held ticket with a rotated lease credential
 
 Mutating claim, handoff, and heartbeat calls need an idempotency key. Lease writes also need the current `leaseId`, `attempt`, and `fencingToken`.
 

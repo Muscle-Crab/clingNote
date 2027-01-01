@@ -625,6 +625,72 @@ async function assertLease(db, { workspaceId, botId, ticketId, leaseId, attempt,
   return { ok: true, ticketId, leaseId, attempt };
 }
 
+async function checkpoint(db, { workspaceId, botId, ticketId, leaseId, attempt, fencingToken, done, next, lastCommit = null, openQuestions = '', branch = null, nowMs = Date.now() }) {
+  await assertLease(db, { workspaceId, botId, ticketId, leaseId, attempt, fencingToken, nowMs });
+  if (!done || !next) throw err(400, 'CHECKPOINT_REQUIRED', 'Checkpoint requires done and next');
+  const ticketSnap = await db.doc(P.ticket(workspaceId, ticketId)).get();
+  const ticket = ticketSnap.exists ? ticketSnap.data() : {};
+  const record = {
+    done: String(done).slice(0, 2000),
+    next: String(next).slice(0, 2000),
+    lastCommit: lastCommit ? String(lastCommit).slice(0, 80) : null,
+    openQuestions: String(openQuestions || '').slice(0, 2000),
+    branch: branch || (ticket.attempt && ticket.attempt.branch) || null,
+    botId, attempt, createdAt: new Date(nowMs),
+  };
+  const ref = db.collection(P.checkpoints(workspaceId, ticketId)).doc();
+  await ref.set(record);
+  await db.doc(P.botStatus(workspaceId, botId)).set({ lastProgressAt: new Date(nowMs), updatedAt: new Date(nowMs) }, { merge: true });
+  await db.doc(P.ticket(workspaceId, ticketId)).set({
+    lastCheckpoint: { id: ref.id, ...record },
+    previousBranch: record.branch,
+    previousCommit: record.lastCommit,
+    updatedAt: new Date(nowMs),
+  }, { merge: true });
+  return { checkpointId: ref.id, ...record, released: false };
+}
+
+async function resumeTicket(db, { workspaceId, botId, ticketId = null, nowMs = Date.now() }) {
+  const statusSnap = await db.doc(P.botStatus(workspaceId, botId)).get();
+  if (!statusSnap.exists) throw err(404, 'BOT_NOT_FOUND', 'Bot status missing');
+  const status = await resolveBotStatus(db, workspaceId, botId, statusSnap.data());
+  const heldId = status.activeTicketId;
+  if (!heldId) throw err(409, 'NO_TICKET', 'This bot has no ticket to resume');
+  if (ticketId && ticketId !== heldId) throw err(409, 'LEASE_MISMATCH', 'Bot does not hold this ticket');
+  if (leaseExpired(status, nowMs)) throw err(409, 'LEASE_EXPIRED', 'Lease expired');
+  const fencingToken = newFencingToken();
+  const leaseId = status.leaseId;
+  await db.doc(P.leaseSecret(leaseId)).set({ fencingTokenHash: hashToken(fencingToken), updatedAt: new Date(nowMs) }, { merge: true });
+  const ticketSnap = await db.doc(P.ticket(workspaceId, heldId)).get();
+  const ticket = ticketSnap.exists ? { id: ticketSnap.id, ...ticketSnap.data() } : null;
+  const [checkpointSnap, handoffSnap, reviewSnap] = await Promise.all([
+    db.collection(P.checkpoints(workspaceId, heldId)).get(),
+    db.collection(P.handoffs(workspaceId, heldId)).get(),
+    db.collection(P.reviews(workspaceId, heldId)).get(),
+  ]);
+  let artifacts = [];
+  try {
+    const attachments = require('./attachments');
+    const listed = await attachments.listScreenshots(db, { workspaceId, ticketId: heldId, caller: { type: 'bot', id: botId } });
+    artifacts = listed.attachments || [];
+  } catch (e) { artifacts = []; }
+  const checkpoints = checkpointSnap.docs.map((d) => ({ id: d.id, ...d.data() }))
+    .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+  const last = checkpoints.length ? checkpoints[checkpoints.length - 1] : (ticket && ticket.lastCheckpoint) || null;
+  return {
+    ticket,
+    checkpoints,
+    comments: handoffSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
+    reviews: reviewSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
+    artifacts,
+    leaseId,
+    attempt: ticket && ticket.attempt ? ticket.attempt.number : status.attempt || null,
+    fencingToken,
+    previousBranch: (last && last.branch) || (ticket && ticket.previousBranch) || (ticket && ticket.attempt && ticket.attempt.branch) || null,
+    previousCommit: (last && last.lastCommit) || (ticket && ticket.previousCommit) || null,
+  };
+}
+
 async function releaseLease(db, { workspaceId, botId, leaseId, attempt, fencingToken, idempotencyKey, handoff, nowMs = Date.now() }) {
   await requireIdempotency(idempotencyKey);
   if (!handoff || !handoff.done || !handoff.next) throw err(400, 'HANDOFF_REQUIRED', 'Release requires a handoff note with done and next');
@@ -755,6 +821,6 @@ async function forceRelease(db, { workspaceId, botId, nowMs = Date.now(), reason
 }
 
 module.exports = {
-  claimNext, claimTicket, assignTicket, reassignLiveTicket, heartbeat, releaseLease, expireLease, sweepExpired, forceRelease,
+  claimNext, claimTicket, assignTicket, reassignLiveTicket, heartbeat, checkpoint, resumeTicket, releaseLease, expireLease, sweepExpired, forceRelease,
   assertLease, leaseExpired, payloadHash, PRIORITY_RANK, sortTickets, resolveBotStatus, PERSONAL_MARKER,
 };
