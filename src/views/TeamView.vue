@@ -21,6 +21,7 @@
       <div class="tm-tools">
         <button type="button" class="tm-btn" data-test="team-new" :disabled="busy" @click="creating = true">New ticket</button>
         <button type="button" class="tm-mini" data-test="team-messages" @click="openMessages('general')">Messages</button>
+        <button type="button" class="tm-mini" data-test="team-personal" @click="openPersonal">Personal</button>
         <label class="tm-filter">Filter
           <select v-model="filter" data-test="team-filter">
             <option value="all">All</option>
@@ -115,6 +116,21 @@
         <button type="button" class="tm-mini" @click="chatOpen = false">Close</button>
       </div>
     </div>
+
+    <div v-if="personalOpen" class="tm-sheet" data-test="team-personal-sheet" @click.self="personalOpen = false">
+      <div class="tm-panel">
+        <h2>Personal</h2>
+        <p class="tm-muted">Today {{ personal.today.length }} · Upcoming {{ personal.upcoming.length }} · Backlog {{ personal.backlog.length }}</p>
+        <p v-for="t in [...personal.today, ...personal.upcoming, ...personal.backlog]" :key="t.id">{{ t.title }}</p>
+        <textarea v-model="importText" rows="3" data-test="personal-import" placeholder="Paste notes. One task per line." />
+        <div class="tm-row">
+          <button type="button" class="tm-mini" :disabled="busy || demo" @click="extractPersonal">Extract</button>
+          <button type="button" class="tm-btn" :disabled="busy || demo || !drafts.length" @click="acceptPersonal">Accept to backlog</button>
+        </div>
+        <p v-for="(d, i) in drafts" :key="i">{{ d.title }}</p>
+        <button type="button" class="tm-mini" @click="personalOpen = false">Close</button>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -144,6 +160,11 @@ const chatText = ref('');
 const chatChannel = ref('general');
 const chatTo = ref('');
 const chatFile = ref(null);
+const personalOpen = ref(false);
+const personal = ref({ today: [], upcoming: [], backlog: [] });
+const importText = ref('');
+const drafts = ref([]);
+const importId = ref('');
 const columns = [
   { id: 'backlog', label: 'Backlog' },
   { id: 'ready', label: 'Ready' },
@@ -208,6 +229,21 @@ const openMessages = async (channelId, toId) => {
   } catch (e) { error.value = e.message; }
 };
 const onChatFile = (e) => { chatFile.value = (e.target.files && e.target.files[0]) || null; };
+const openPersonal = async () => {
+  personalOpen.value = true;
+  if (demo.value) { personal.value = { today: [{ id: 'p1', title: 'Call pharmacy' }], upcoming: [], backlog: [{ id: 'p2', title: 'File receipts' }] }; return; }
+  try { personal.value = await teamApi('listPersonal', { workspaceId: workspaceId.value }); } catch (e) { error.value = e.message; }
+};
+const extractPersonal = () => run(async () => {
+  const r = await teamApi('importPersonal', { workspaceId: workspaceId.value, text: importText.value });
+  drafts.value = r.extracted || [];
+  importId.value = r.importId;
+});
+const acceptPersonal = () => run(async () => {
+  await teamApi('acceptPersonalImport', { workspaceId: workspaceId.value, importId: importId.value, accepted: drafts.value });
+  drafts.value = [];
+  await openPersonal();
+});
 const sendChat = () => run(async () => {
   const attachments = [];
   if (chatFile.value) {
