@@ -57,6 +57,8 @@ const HEROES = {
   TermsandCondition: { title: 'Terms & Conditions', kicker: 'Legal', back: false },
   privacy: { title: 'Privacy Policy', kicker: 'Legal', back: false },
   support: { title: 'Support', kicker: 'Help', back: false },
+  team: { title: 'Team Board', kicker: 'Workspace' },
+  'team-mock': { title: 'Team Board', kicker: 'Workspace' },
   subs: { title: 'ClingNote Pro', kicker: 'Plans' },
   NotFoundComponent: { title: 'Page not found', kicker: '404' },
 };

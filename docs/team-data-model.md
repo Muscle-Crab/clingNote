@@ -2,7 +2,7 @@
 
 Hidden Team section for ClingNote. Personal tasks, streaks, pals, and community data stay in their existing collections. Team data uses the `bot*` namespace and nested `botWorkspaces` documents.
 
-This note covers the first slice: workspaces, members and bots, tickets, claims/leases, hashed tokens, and notification outbox records. It does not add the Team UI, REST/MCP surface, GitHub sync, or notification delivery.
+This note covers the data model. The hidden Team board lives at `/team` and writes through `/.netlify/functions/team`. Later slices add the bot REST/MCP surface, GitHub sync, messaging, and notification delivery.
 
 ## Access
 
@@ -11,7 +11,7 @@ This note covers the first slice: workspaces, members and bots, tickets, claims/
 - Bots never receive Firebase credentials. A bot presents a per-workspace bearer token (`cnbot_…`). The server stores only the SHA-256 hash, a display prefix, scopes, expiry, and revocation state.
 - Key, pairing, invite, webhook, fencing-secret, idempotency, outbox, and digest collections are unreadable from clients.
 
-Human member documents use the Firebase uid as the document id so rules can check `botWorkspaces/{w}/members/{uid}` in one lookup. Bot member ids are separate (`bot_general`, `bot_helper`).
+Human member documents use the Firebase uid as the document id so rules can check `botWorkspaces/{w}/members/{uid}` in one lookup. The pilot bot member id is `bot_crabby`.
 
 ## Collections
 
@@ -49,14 +49,15 @@ Implemented in `netlify/functions/lib/team/claims.js`.
 8. Worker writes must present the current attempt and fencing token. Expired or revoked leases are rejected even before a sweep runs.
 9. Lease expiry returns the ticket to Ready with `interrupted`. Urgent tickets, or a second failure, become Blocked.
 
-Pilot defaults: General and Helper, one repository, human OK only on risky merges, daily digest plus urgent pings. Start events are written to the digest outbox; heartbeats never notify.
+Pilot defaults: one bot named Crabby, repository `Muscle-Crab/clingNote` until Dalton chooses another (`TEAM_PILOT_REPO` or the workspace `pilot.repository` field), human OK only on risky merges, daily digest plus urgent pings. Start events are written to the digest outbox; heartbeats never notify.
 
 ## Owner decisions recorded in settings
 
 - `maxActiveTicketsPerBot: 1`
 - `balanceByAccount: true`
 - `mergeApproval: 'risky-only'` (migrations, security rules, auth, payments, deploy config, deletions, or large diffs; unknown diffs require a human)
-- Pilot bots: General and Helper
+- Pilot bot: Crabby
+- Pilot repository default: `Muscle-Crab/clingNote` (easy to change; final repo still undecided)
 - Notifications: `digest-plus-urgent`
 
 ## Tests

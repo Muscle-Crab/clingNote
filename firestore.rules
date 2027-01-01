@@ -581,6 +581,10 @@ service cloud.firestore {
         allow read: if teamHumanMember(workspaceId);
         allow write: if false;
       }
+      match /audit/{eventId} {
+        allow read: if teamHumanMember(workspaceId);
+        allow write: if false;
+      }
     }
 
     match /botUserWorkspaces/{uid} {
