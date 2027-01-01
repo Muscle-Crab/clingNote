@@ -200,6 +200,98 @@ await step('making a personal parent public strips personal child ids', async ()
   if ((stored.childIds || []).includes(child.ticketId)) throw new Error('public parent still lists a personal child id');
 });
 
+await step('moving two children off one parent in a single childIds update', async () => {
+  const parent = await dispatch(db, owner, { action: 'createTicket', workspaceId, fields: { title: 'Shared parent', status: 'ready' } });
+  const next = await dispatch(db, owner, { action: 'createTicket', workspaceId, fields: { title: 'Next parent', status: 'ready' } });
+  const a = await dispatch(db, owner, { action: 'createTicket', workspaceId, fields: { title: 'Child A', status: 'ready', parentId: parent.ticketId } });
+  const b = await dispatch(db, owner, { action: 'createTicket', workspaceId, fields: { title: 'Child B', status: 'ready', parentId: parent.ticketId } });
+  await dispatch(db, owner, { action: 'updateTicket', workspaceId, ticketId: next.ticketId, patch: { childIds: [a.ticketId, b.ticketId] } });
+  const oldParent = (await db.doc(`botWorkspaces/${workspaceId}/tickets/${parent.ticketId}`).get()).data();
+  const newParent = (await db.doc(`botWorkspaces/${workspaceId}/tickets/${next.ticketId}`).get()).data();
+  if ((oldParent.childIds || []).includes(a.ticketId) || (oldParent.childIds || []).includes(b.ticketId)) {
+    throw new Error('old parent still lists a moved child');
+  }
+  if ((newParent.childIds || []).filter((id) => id === a.ticketId).length !== 1 || (newParent.childIds || []).filter((id) => id === b.ticketId).length !== 1) {
+    throw new Error('new parent does not list each moved child once');
+  }
+});
+
+await step('parent links reject cycles and hide personal parents from public children', async () => {
+  const a = await dispatch(db, owner, { action: 'createTicket', workspaceId, fields: { title: 'Cycle A', status: 'ready' } });
+  const b = await dispatch(db, owner, { action: 'createTicket', workspaceId, fields: { title: 'Cycle B', status: 'ready', parentId: a.ticketId } });
+  try {
+    await dispatch(db, owner, { action: 'updateTicket', workspaceId, ticketId: a.ticketId, patch: { parentId: b.ticketId } });
+    throw new Error('cycle was accepted');
+  } catch (e) {
+    if (e.code !== 'BAD_REQUEST') throw e;
+  }
+  const secret = await dispatch(db, owner, { action: 'createPersonal', workspaceId, fields: { title: 'Secret parent', assignee: 'me' } });
+  try {
+    await dispatch(db, owner, { action: 'updateTicket', workspaceId, ticketId: a.ticketId, patch: { parentId: secret.ticketId } });
+    throw new Error('public child took a personal parent');
+  } catch (e) {
+    if (e.code !== 'BAD_REQUEST' && e.code !== 'NOT_FOUND') throw e;
+  }
+  const stored = (await db.doc(`botWorkspaces/${workspaceId}/tickets/${a.ticketId}`).get()).data();
+  if (stored.parentId === secret.ticketId) throw new Error('public ticket stored a personal parent id');
+});
+
+await step('mixed parent and visibility edits keep the link invariants', async () => {
+  const ids = [];
+  for (let i = 0; i < 6; i++) {
+    const row = await dispatch(db, owner, { action: 'createTicket', workspaceId, fields: { title: `Prop ${i}`, status: 'ready' } });
+    ids.push(row.ticketId);
+  }
+  let seed = 23;
+  const rand = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed; };
+  const check = async () => {
+    const snap = await db.collection(`botWorkspaces/${workspaceId}/tickets`).get();
+    const rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    const byId = Object.fromEntries(rows.map((t) => [t.id, t]));
+    for (const ticket of rows) {
+      const listedBy = rows.filter((p) => (p.childIds || []).includes(ticket.id));
+      if (listedBy.length > 1) throw new Error(`${ticket.id} is listed by more than one parent`);
+      if (ticket.parentId) {
+        const parent = byId[ticket.parentId];
+        if (!parent) throw new Error(`${ticket.id} points at a missing parent`);
+        const publicParent = !(parent.labels || []).includes('personal');
+        const publicChild = !(ticket.labels || []).includes('personal');
+        if (publicChild && !publicParent) throw new Error('public child has a personal parent');
+        if (publicParent && (ticket.labels || []).includes('personal') && (parent.childIds || []).includes(ticket.id)) {
+          throw new Error('public parent lists a personal child');
+        }
+        if (publicParent && publicChild && (parent.childIds || []).filter((id) => id === ticket.id).length !== 1) {
+          throw new Error('public parent does not list its public child once');
+        }
+        const seen = new Set();
+        let cursor = ticket.id;
+        while (cursor) {
+          if (seen.has(cursor)) throw new Error('cycle in parent chain');
+          seen.add(cursor);
+          cursor = byId[cursor] && byId[cursor].parentId;
+        }
+      }
+      for (const childId of ticket.childIds || []) {
+        if ((ticket.childIds || []).filter((id) => id === childId).length !== 1) throw new Error('duplicate child id');
+      }
+    }
+  };
+  for (let i = 0; i < 24; i++) {
+    const childId = ids[rand() % ids.length];
+    const parentId = ids[rand() % ids.length];
+    const op = rand() % 4;
+    try {
+      if (op === 0) await dispatch(db, owner, { action: 'updateTicket', workspaceId, ticketId: childId, patch: { parentId } });
+      else if (op === 1) await dispatch(db, owner, { action: 'updateTicket', workspaceId, ticketId: childId, patch: { parentId: null } });
+      else if (op === 2) await dispatch(db, owner, { action: 'updateTicket', workspaceId, ticketId: parentId, patch: { childIds: [childId] } });
+      else await dispatch(db, owner, { action: 'updateTicket', workspaceId, ticketId: childId, patch: { labels: (rand() % 2) ? ['personal'] : [] } });
+    } catch (e) {
+      if (!['BAD_REQUEST', 'NOT_FOUND'].includes(e.code)) throw e;
+    }
+    await check();
+  }
+});
+
 await step('owner dashboard counts stay off personal tickets the caller cannot see', async () => {
   await dispatch(db, owner, { action: 'createPersonal', workspaceId, fields: { title: 'Private', assignee: 'me' } });
   const dash = await dispatch(db, owner, { action: 'ownerDashboard', workspaceId });
