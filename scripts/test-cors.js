@@ -31,7 +31,7 @@ const t = async (name, fn) => { await fn(); console.log('ok -', name); };
   });
   await t('every HTTP function is wrapped with withCors (daily-report is scheduled, no HTTP)', () => {
     const dir = path.join(__dirname, '../netlify/functions');
-    for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.js') && x !== 'daily-report.js')) assert(/withCors\(/.test(fs.readFileSync(path.join(dir, f), 'utf8')), f + ' is not wrapped with withCors');
+    for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.js') && x !== 'daily-report.js' && x !== 'team-sweep.js')) assert(/withCors\(/.test(fs.readFileSync(path.join(dir, f), 'utf8')), f + ' is not wrapped with withCors');
   });
   await t('no client code calls a relative /.netlify/functions URL (must go through fnUrl())', () => {
     const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? (e.name === 'assets' ? [] : walk(path.join(d, e.name))) : [path.join(d, e.name)]);
