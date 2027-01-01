@@ -5,7 +5,6 @@ const claims = require('./claims');
 const tokens = require('./tokens');
 const model = require('./model');
 const { writeAudit } = require('./audit');
-const { DEFAULTS } = require('./defaults');
 const github = require('./github');
 const messages = require('./messages');
 const { canAccessTicket, loadAccessibleTicket } = require('./access');
@@ -154,7 +153,6 @@ async function handoff(db, auth, { leaseId, attempt, fencingToken, idempotencyKe
   });
   const toBotId = note && (note.toBotId || note.nextBotId);
   if (toBotId) await jira.handoffToBot(db, { workspaceId: auth.workspaceId, botId: auth.botId, toBotId, ticketId: result.ticketId, nowMs });
-  else await jira.automateHandoffReview(db, { workspaceId: auth.workspaceId, ticketId: result.ticketId, nowMs });
   await writeAudit(db, { workspaceId: auth.workspaceId, actorType: 'bot', actorId: auth.botId, actorName: auth.bot.displayName, action: 'ticket.handoff', ticketId: result.ticketId, nowMs });
   await maybeDeliver(db);
   return { ...result, toBotId: toBotId || null };
@@ -170,14 +168,7 @@ async function updateTicket(db, auth, { ticketId, leaseId, attempt, fencingToken
   allowed.forEach((k) => { if (Object.prototype.hasOwnProperty.call(patch || {}, k)) next[k] = patch[k]; });
   if (patch && patch.status === 'done') throw err(403, 'REVIEW_REQUIRED', 'A different bot must approve review before Done');
   if (patch && patch.status === 'in_review') {
-    const ws = await db.doc(P.workspace(auth.workspaceId)).get();
-    const cap = (ws.exists && (ws.data().reviewWipLimit || DEFAULTS.reviewWipLimit)) || DEFAULTS.reviewWipLimit;
-    const count = (ws.exists && ws.data().reviewCount) || 0;
-    if (snap.data().status !== 'in_review' && count >= cap) throw err(409, 'REVIEW_WIP_LIMIT', 'Review queue is full');
-    next.status = 'in_review';
-    if (snap.data().status !== 'in_review') {
-      await db.doc(P.workspace(auth.workspaceId)).set({ reviewCount: count + 1, updatedAt: new Date(nowMs) }, { merge: true });
-    }
+    throw err(409, 'SUBMIT_REQUIRED', 'Submit the finished ticket for review instead of setting in_review');
   }
   await ref.set(next, { merge: true });
   await writeAudit(db, { workspaceId: auth.workspaceId, actorType: 'bot', actorId: auth.botId, actorName: auth.bot.displayName, action: 'ticket.update', ticketId, nowMs });

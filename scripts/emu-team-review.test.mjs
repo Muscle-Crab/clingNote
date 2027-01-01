@@ -87,9 +87,100 @@ await step('approval is bound to the PR head SHA when a PR is linked', async () 
   }
 });
 
-await step('merges always need owner approval', async () => {
-  const gate = github.canMerge({ risky: false, mergeApprovedBy: null }, 'always');
-  if (gate.ok) throw new Error('merge should need owner OK');
+await step('review tools refuse tickets that are not submitted', async () => {
+  const ticket = await dispatch(db, owner, { action: 'createTicket', workspaceId, fields: { title: 'Still working', status: 'ready' } });
+  const claimed = await botApi.route(db, crabby, {
+    method: 'POST', path: `/tickets/${ticket.ticketId}/claim`, headers: { 'idempotency-key': 'claim-review-open' },
+  });
+  try {
+    await botApi.route(db, ad, {
+      method: 'POST', path: `/tickets/${ticket.ticketId}/test-results`,
+      body: { summary: 'too early', passed: true }, headers: {},
+    });
+    throw new Error('in-progress review should fail');
+  } catch (e) {
+    if (e.code !== 'NOT_SUBMITTED') throw e;
+  }
+  try {
+    await botApi.route(db, crabby, {
+      method: 'POST', path: `/tickets/${ticket.ticketId}`,
+      body: { patch: { status: 'in_review' } },
+      headers: { 'x-team-lease': claimed.leaseId, 'x-team-attempt': String(claimed.attempt), 'x-team-fencing': claimed.fencingToken },
+    });
+    throw new Error('setting in_review should fail');
+  } catch (e) {
+    if (e.code !== 'SUBMIT_REQUIRED') throw e;
+  }
+  try {
+    await dispatch(db, owner, { action: 'moveTicket', workspaceId, ticketId: ticket.ticketId, status: 'in_review' });
+    throw new Error('owner move to review should fail');
+  } catch (e) {
+    if (e.code !== 'SUBMIT_REQUIRED') throw e;
+  }
+  const before = (await db.doc(`botWorkspaces/${workspaceId}/tickets/${ticket.ticketId}`).get()).data();
+  if (before.reviewerBotId || before.status !== 'in_progress') throw new Error('reviewer assigned before submit');
+  const submitted = await botApi.route(db, crabby, {
+    method: 'POST', path: `/tickets/${ticket.ticketId}/submit-review`,
+    body: { handoff: { done: 'Finished', next: 'Review', blockers: '' } },
+    headers: { 'x-team-lease': claimed.leaseId, 'x-team-attempt': String(claimed.attempt), 'x-team-fencing': claimed.fencingToken },
+  });
+  if (submitted.reviewerBotId !== 'bot_ad') throw new Error('reviewer assigned before submit finished');
+  const notice = (await db.doc(`botOutbox/${workspaceId}_${ticket.ticketId}_review_${submitted.reviewRound}`).get()).data();
+  if (!notice || notice.recipientBotId !== 'bot_ad' || notice.type !== 'review.requested') throw new Error('reviewer was not notified after submit');
+  await botApi.route(db, ad, {
+    method: 'POST', path: `/tickets/${ticket.ticketId}/test-results`,
+    body: { summary: 'needs another pass', passed: false }, headers: {},
+  });
+  const changed = await botApi.route(db, ad, {
+    method: 'POST', path: `/tickets/${ticket.ticketId}/request-changes`,
+    body: { reason: 'Fix the failing check' }, headers: {},
+  });
+  if (changed.status !== 'ready') throw new Error('changes did not return the ticket');
+  const reviewer = (await db.doc(`botWorkspaces/${workspaceId}/botStatus/bot_ad`).get()).data();
+  if (reviewer.activeReviewTicketId || reviewer.state !== 'idle') throw new Error('reviewer stayed busy after requesting changes');
+});
+
+await step('merge waits for reviewer approval and owner approval stays optional', async () => {
+  const ws = (await db.doc(`botWorkspaces/${workspaceId}`).get()).data();
+  if (!ws.settings || ws.settings.mergeApproval !== false) throw new Error('owner merge approval should default off');
+  const ticket = await dispatch(db, owner, { action: 'createTicket', workspaceId, fields: { title: 'Merge after review', status: 'ready', repo: 'Muscle-Crab/clingNote' } });
+  const linked = await dispatch(db, owner, {
+    action: 'linkPr', workspaceId, ticketId: ticket.ticketId,
+    pr: { repo: 'Muscle-Crab/clingNote', number: 39, headSha: 'abc123' },
+  });
+  try {
+    await github.requestMerge(db, { workspaceId, prId: linked.prId });
+    throw new Error('merge before review approval should fail');
+  } catch (e) {
+    if (e.code !== 'MERGE_BLOCKED') throw e;
+  }
+  await dispatch(db, owner, { action: 'setBotPaused', workspaceId, botId: 'bot_crabby', paused: false });
+  const claimed = await botApi.route(db, crabby, {
+    method: 'POST', path: `/tickets/${ticket.ticketId}/claim`, headers: { 'idempotency-key': 'claim-review-merge' },
+  });
+  await botApi.route(db, crabby, {
+    method: 'POST', path: `/tickets/${ticket.ticketId}/submit-review`,
+    body: {},
+    headers: { 'x-team-lease': claimed.leaseId, 'x-team-attempt': String(claimed.attempt), 'x-team-fencing': claimed.fencingToken },
+  });
+  await botApi.route(db, ad, {
+    method: 'POST', path: `/tickets/${ticket.ticketId}/test-results`,
+    body: { summary: 'merge tests', passed: true }, headers: {},
+  });
+  await botApi.route(db, ad, { method: 'POST', path: `/tickets/${ticket.ticketId}/approve-review`, headers: {} });
+  const allowed = await github.requestMerge(db, { workspaceId, prId: linked.prId });
+  if (!allowed.allowed || allowed.merged) throw new Error('approved merge should be allowed without owner OK');
+  await dispatch(db, owner, { action: 'setMergeApproval', workspaceId, mergeApproval: true });
+  try {
+    await github.requestMerge(db, { workspaceId, prId: linked.prId });
+    throw new Error('owner approval should block merge when the setting is on');
+  } catch (e) {
+    if (e.code !== 'MERGE_BLOCKED' || e.message !== 'owner-ok-required') throw e;
+  }
+  await dispatch(db, owner, { action: 'approvePrMerge', workspaceId, prId: linked.prId });
+  const withOwner = await github.requestMerge(db, { workspaceId, prId: linked.prId });
+  if (!withOwner.allowed || withOwner.merged) throw new Error('owner OK should allow merge without executing it');
+  await dispatch(db, owner, { action: 'setMergeApproval', workspaceId, mergeApproval: false });
 });
 
 for (const r of results) console.log(r.join(' | '));

@@ -177,20 +177,53 @@ async function approveMerge(db, { workspaceId, uid, name, prId, nowMs = Date.now
   return { ok: true, merged: false, reason: 'Merge stays on GitHub until Dalton asks for it' };
 }
 
-function canMerge(pr, policy = 'risky-only') {
+function ownerMergeApprovalOn(policy) {
+  return policy === true || policy === 'always' || policy === 'on' || policy === 'required';
+}
+
+function reviewApprovalOf(ticket, pr) {
+  if (!ticket || ticket.status !== 'done' || !ticket.reviewApprovedBy) {
+    return { ok: false, reason: 'review-approval-required' };
+  }
+  if (ticket.submittedByBotId && ticket.reviewApprovedBy === ticket.submittedByBotId) {
+    return { ok: false, reason: 'review-approval-required' };
+  }
+  if (ticket.reviewerBotId && ticket.reviewApprovedBy !== ticket.reviewerBotId) {
+    return { ok: false, reason: 'review-approval-required' };
+  }
+  if ((ticket.reviewApprovedRound || 0) !== (ticket.reviewRound || 0)) {
+    return { ok: false, reason: 'review-approval-required' };
+  }
+  if (pr && pr.headSha && ticket.reviewApprovedSha && ticket.reviewApprovedSha !== pr.headSha) {
+    return { ok: false, reason: 'stale-review-approval' };
+  }
+  if (pr && ticket.currentPrId && pr.headSha && !ticket.reviewApprovedSha) {
+    return { ok: false, reason: 'review-approval-required' };
+  }
+  return { ok: true };
+}
+
+function canMerge(pr, policy = false, review = null) {
   if (!pr) return { ok: false, reason: 'missing-pr' };
   if (pr.merged) return { ok: false, reason: 'already-merged' };
-  if (policy === 'always' && !pr.mergeApprovedBy) return { ok: false, reason: 'owner-ok-required' };
-  if ((policy === 'risky-only' && pr.risky) && !pr.mergeApprovedBy) return { ok: false, reason: 'risky-merge-needs-owner' };
+  if (!review || !review.ok) return { ok: false, reason: (review && review.reason) || 'review-approval-required' };
+  if (ownerMergeApprovalOn(policy) && !pr.mergeApprovedBy) return { ok: false, reason: 'owner-ok-required' };
+  if (policy === 'risky-only' && pr.risky && !pr.mergeApprovedBy) return { ok: false, reason: 'risky-merge-needs-owner' };
   return { ok: true };
 }
 
 async function requestMerge(db, { workspaceId, prId }) {
   const snap = await db.doc(P.pr(workspaceId, prId)).get();
   if (!snap.exists) throw err(404, 'NOT_FOUND', 'PR link not found');
+  const pr = { id: snap.id, ...snap.data() };
   const ws = await db.doc(P.workspace(workspaceId)).get();
-  const policy = (ws.exists && ws.data().settings && ws.data().settings.mergeApproval) || 'always';
-  const gate = canMerge(snap.data(), policy);
+  const settings = { ...DEFAULTS, ...((ws.exists && ws.data().settings) || {}) };
+  let review = { ok: false, reason: 'review-approval-required' };
+  if (pr.ticketId) {
+    const ticketSnap = await db.doc(P.ticket(workspaceId, pr.ticketId)).get();
+    review = reviewApprovalOf(ticketSnap.exists ? ticketSnap.data() : null, pr);
+  }
+  const gate = canMerge(pr, settings.mergeApproval, review);
   if (!gate.ok) throw err(409, 'MERGE_BLOCKED', gate.reason);
   if (process.env.TEAM_ALLOW_MERGE !== '1') {
     return { merged: false, allowed: true, reason: 'TEAM_ALLOW_MERGE is off; GitHub merge was not called' };
@@ -200,5 +233,6 @@ async function requestMerge(db, { workspaceId, prId }) {
 
 module.exports = {
   classifyRisk, saveBotGithubToken, linkPullRequest, syncPullRequest, approveMerge, canMerge, requestMerge, assertPrTicketAccess,
+  ownerMergeApprovalOn, reviewApprovalOf,
   canonicalPrUrl, safeGithubPrUrl, encryptToken, decryptToken,
 };

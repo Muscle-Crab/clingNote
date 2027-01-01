@@ -5,6 +5,7 @@ const claims = require('./claims');
 const { writeAudit } = require('./audit');
 const { loadAccessibleTicket } = require('./access');
 const { DEFAULTS } = require('./defaults');
+const { outboxRecord } = require('./outbox');
 
 const err = (status, code, message) => Object.assign(new Error(message), { status, code });
 const clip = (s, n) => String(s || '').trim().slice(0, n);
@@ -31,6 +32,7 @@ async function submitForReview(db, { workspaceId, botId, ticketId, leaseId, atte
   const ticketSnap = await loadAccessibleTicket(db, workspaceId, ticketId, { type: 'bot', id: botId });
   const ticket = ticketSnap.data();
   if (ticket.assigneeBotId && ticket.assigneeBotId !== botId) throw err(403, 'NOT_ASSIGNED', 'Only the working bot can submit');
+  if (ticket.status !== 'in_progress') throw err(409, 'NOT_SUBMITTED', 'Review can be requested only after the author finishes and submits the ticket');
   const ws = await db.doc(P.workspace(workspaceId)).get();
   const cap = (ws.exists && (ws.data().reviewWipLimit || DEFAULTS.reviewWipLimit)) || DEFAULTS.reviewWipLimit;
   const count = (ws.exists && ws.data().reviewCount) || 0;
@@ -61,16 +63,31 @@ async function submitForReview(db, { workspaceId, botId, ticketId, leaseId, atte
   await db.doc(P.botStatus(workspaceId, reviewer.id)).set({
     activeReviewTicketId: ticketId, state: 'reviewing', updatedAt: new Date(nowMs),
   }, { merge: true });
+  const eventId = `${workspaceId}_${ticketId}_review_${round}`;
+  await db.doc(P.outbox(eventId)).set(outboxRecord({
+    eventId, workspaceId, type: 'review.requested', recipientBotId: reviewer.id,
+    ticketId, botId: reviewer.id,
+    title: 'Review requested',
+    body: `${ticket.key || ticketId} is waiting for review`,
+    payload: { reviewerBotId: reviewer.id, authorBotId: botId, reviewRound: round },
+    nowMs, notificationSettings: (ws.exists && ws.data().notificationSettings) || DEFAULTS.notifications,
+  }));
   await writeAudit(db, { workspaceId, actorType: 'bot', actorId: botId, action: 'ticket.submit_review', ticketId, detail: { round, reviewerBotId: reviewer.id, headSha }, nowMs });
   return { ...released, reviewRound: round, reviewerBotId: reviewer.id, headSha };
+}
+
+function assertSubmittedReview(ticket, botId) {
+  if (ticket.status !== 'in_review' || !ticket.submittedByBotId || !ticket.reviewerBotId) {
+    throw err(409, 'NOT_SUBMITTED', 'Review is allowed only after the author submits the ticket');
+  }
+  if (ticket.submittedByBotId === botId) throw err(403, 'SELF_REVIEW', 'A different bot must review');
+  if (ticket.reviewerBotId !== botId) throw err(403, 'NOT_REVIEWER', 'Only the assigned reviewer can review');
 }
 
 async function recordTestResults(db, { workspaceId, botId, ticketId, results, nowMs = Date.now() }) {
   const ticketSnap = await loadAccessibleTicket(db, workspaceId, ticketId, { type: 'bot', id: botId });
   const ticket = ticketSnap.data();
-  if (ticket.status !== 'in_review') throw err(409, 'NOT_IN_REVIEW', 'Ticket is not in review');
-  if (ticket.submittedByBotId === botId) throw err(403, 'SELF_REVIEW', 'A different bot must review');
-  if (ticket.reviewerBotId && ticket.reviewerBotId !== botId) throw err(403, 'NOT_REVIEWER', 'Only the assigned reviewer can record tests');
+  assertSubmittedReview(ticket, botId);
   const summary = clip(results && (results.summary || results), 2000);
   if (!summary) throw err(400, 'TEST_RESULTS_REQUIRED', 'Test results are required');
   const passed = !(results && results.passed === false);
@@ -104,9 +121,7 @@ function assertApprovalBinding(ticket, headSha) {
 async function approveReview(db, { workspaceId, botId, ticketId, nowMs = Date.now() }) {
   const ticketSnap = await loadAccessibleTicket(db, workspaceId, ticketId, { type: 'bot', id: botId });
   const ticket = ticketSnap.data();
-  if (ticket.status !== 'in_review') throw err(409, 'NOT_IN_REVIEW', 'Ticket is not in review');
-  if (!ticket.submittedByBotId || ticket.submittedByBotId === botId) throw err(403, 'SELF_REVIEW', 'A different bot must review');
-  if (ticket.reviewerBotId && ticket.reviewerBotId !== botId) throw err(403, 'NOT_REVIEWER', 'Only the assigned reviewer can approve');
+  assertSubmittedReview(ticket, botId);
   const headSha = await currentPrHead(db, workspaceId, ticket);
   assertApprovalBinding(ticket, headSha);
   const ws = await db.doc(P.workspace(workspaceId)).get();
@@ -130,8 +145,7 @@ async function approveReview(db, { workspaceId, botId, ticketId, nowMs = Date.no
 async function requestReviewChanges(db, { workspaceId, botId, ticketId, reason, nowMs = Date.now() }) {
   const ticketSnap = await loadAccessibleTicket(db, workspaceId, ticketId, { type: 'bot', id: botId });
   const ticket = ticketSnap.data();
-  if (ticket.status !== 'in_review') throw err(409, 'NOT_IN_REVIEW', 'Ticket is not in review');
-  if (ticket.submittedByBotId === botId) throw err(403, 'SELF_REVIEW', 'A different bot must review');
+  assertSubmittedReview(ticket, botId);
   const ws = await db.doc(P.workspace(workspaceId)).get();
   const reviewCount = Math.max(0, ((ws.exists && ws.data().reviewCount) || 1) - 1);
   await db.doc(P.ticket(workspaceId, ticketId)).set({
@@ -139,6 +153,9 @@ async function requestReviewChanges(db, { workspaceId, botId, ticketId, reason, 
     assigneeBotId: null, updatedAt: new Date(nowMs),
   }, { merge: true });
   await db.doc(P.workspace(workspaceId)).set({ reviewCount, updatedAt: new Date(nowMs) }, { merge: true });
+  await db.doc(P.botStatus(workspaceId, botId)).set({
+    activeReviewTicketId: null, state: 'idle', updatedAt: new Date(nowMs),
+  }, { merge: true });
   await db.collection(P.reviews(workspaceId, ticketId)).add({
     kind: 'changes', requestedBy: botId, reason: clip(reason, 400), reviewRound: ticket.reviewRound || 0, createdAt: new Date(nowMs),
   });
@@ -160,7 +177,7 @@ async function invalidateIfShaChanged(db, { workspaceId, ticketId, headSha, nowM
   const ticket = snap.data();
   if (ticket.submissionHeadSha && ticket.submissionHeadSha !== headSha) {
     await ref.set({
-      submissionHeadSha: headSha, reviewApprovedRound: null, reviewApprovedSha: null,
+      submissionHeadSha: headSha, reviewApprovedRound: null, reviewApprovedSha: null, reviewApprovedBy: null,
       testResults: null, status: ticket.status === 'done' ? 'in_review' : ticket.status,
       updatedAt: new Date(nowMs),
     }, { merge: true });
@@ -171,5 +188,5 @@ async function invalidateIfShaChanged(db, { workspaceId, ticketId, headSha, nowM
 
 module.exports = {
   submitForReview, recordTestResults, approveReview, requestReviewChanges, listReviews,
-  invalidateIfShaChanged, currentPrHead, pickReviewer,
+  invalidateIfShaChanged, currentPrHead, pickReviewer, assertSubmittedReview,
 };

@@ -241,6 +241,9 @@ async function moveTicket(db, { workspaceId, uid, name, ticketId, status, nowMs 
     const from = ticket.status;
     assertMove(from, status);
     if (status === 'in_progress') throw err(409, 'CLAIM_REQUIRED', 'In progress starts when a bot claims the ticket');
+    if (status === 'in_review' && from !== 'in_review') {
+      throw err(409, 'SUBMIT_REQUIRED', 'Review starts only after the author bot submits the finished ticket');
+    }
     const ws = wsSnap.data() || {};
     let reviewCount = ws.reviewCount || 0;
     if (status === 'in_review' && from !== 'in_review') {
@@ -290,7 +293,28 @@ async function approveTicket(db, { workspaceId, uid, name, ticketId, nowMs = Dat
   const snap = await loadHumanTicket(db, workspaceId, ticketId, uid);
   const ticket = snap.data();
   if (!ticket.testResults || !ticket.testResults.summary) throw err(409, 'TEST_RESULTS_REQUIRED', 'Test results are required');
-  return moveTicket(db, { workspaceId, uid, name, ticketId, status: 'done', nowMs });
+  const gate = github.reviewApprovalOf(ticket, null);
+  if (!gate.ok) throw err(409, 'REVIEW_REQUIRED', 'The assigned reviewer bot must approve the submitted ticket before Done');
+  return { ok: true, status: 'done' };
+}
+
+function normalizeMergeApproval(value) {
+  if (value === true || value === 'always' || value === 'on' || value === 'required') return true;
+  if (value === false || value === 'off' || value === 'never' || value == null || value === '') return false;
+  throw err(400, 'BAD_REQUEST', 'mergeApproval must be on or off');
+}
+
+async function setMergeApproval(db, { workspaceId, uid, name, mergeApproval, nowMs = Date.now() }) {
+  const member = await loadHuman(db, workspaceId, uid);
+  requireAdmin(member);
+  const on = normalizeMergeApproval(mergeApproval);
+  const wsRef = db.doc(P.workspace(workspaceId));
+  const ws = await wsRef.get();
+  if (!ws.exists) throw err(404, 'NOT_FOUND', 'Workspace not found');
+  const settings = { ...(ws.data().settings || {}), mergeApproval: on };
+  await wsRef.set({ settings, updatedAt: new Date(nowMs) }, { merge: true });
+  await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: 'workspace.merge_approval', detail: { mergeApproval: on }, nowMs });
+  return { ok: true, mergeApproval: on };
 }
 
 async function requestChanges(db, { workspaceId, uid, name, ticketId, nowMs = Date.now() }) {
@@ -496,7 +520,7 @@ async function ownerDashboard(db, ctx) { return jira.ownerDashboard(db, ctx); }
 const ACTIONS = {
   session, bootstrap, setPilotRepo, board, createTicket, updateTicket, moveTicket, setBlocked,
   assignTicket, approveTicket, requestChanges, registerBot, setBotLook, issueKey, rotateKey, revokeKeys, setBotScopes, listBotKeys,
-  setBotPaused, stopBot, ticketDetail, linkPr, approvePrMerge, saveGithubToken,
+  setBotPaused, stopBot, ticketDetail, linkPr, approvePrMerge, setMergeApproval, saveGithubToken,
   postMessage, listMessages, listPersonal, createPersonal, importPersonal, acceptPersonalImport,
   taskLockStatus, setTaskLock, completePersonal, emergencyUnlock, noteLockAppsChanged,
   setMemberRole, reassignLive, rankTicket, ownerDashboard,

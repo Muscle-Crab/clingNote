@@ -51,6 +51,10 @@
           <input v-model="pilotRepo" data-test="team-repo" maxlength="120" />
           <button type="button" class="tm-mini" data-test="team-repo-save" :disabled="busy || demo" @click="saveRepo">Save</button>
         </label>
+        <label v-if="board.me && board.me.role === 'owner'" class="tm-filter">
+          <input type="checkbox" data-test="team-merge-approval" :checked="mergeApprovalOn" :disabled="busy || demo" @change="saveMergeApproval" />
+          Require owner approval before merge
+        </label>
       </div>
       <div class="tm-board" data-test="team-board">
         <section v-for="col in columns" :key="col.id" class="tm-col" :data-test="'team-col-' + col.id">
@@ -107,7 +111,7 @@
         <p class="tm-muted">Repo: {{ selected.repo || '—' }} · rank {{ selected.rank || 0 }}</p>
         <p v-if="selected.childIds && selected.childIds.length" class="tm-muted">Children: {{ selected.childIds.join(', ') }}</p>
         <p v-if="selectedPr && prHref(selectedPr)" class="tm-muted" data-test="ticket-pr">PR: <a :href="prHref(selectedPr)" target="_blank" rel="noopener noreferrer">{{ selectedPr.repo }}#{{ selectedPr.number }}</a> · {{ selectedPr.reviewStatus }}<span v-if="selectedPr.risky"> · risky</span></p>
-        <button v-if="selectedPr && selectedPr.risky && !selectedPr.mergeApprovedBy" type="button" class="tm-mini" data-test="pr-merge-ok" :disabled="busy || demo" @click="approveMerge">OK risky merge</button>
+        <button v-if="mergeApprovalOn && selectedPr && !selectedPr.mergeApprovedBy" type="button" class="tm-mini" data-test="pr-merge-ok" :disabled="busy || demo" @click="approveMerge">OK merge</button>
         <div class="tm-row">
           <button type="button" class="tm-mini" data-test="ticket-ready" :disabled="busy || demo" @click="move('ready')">Ready</button>
           <button type="button" class="tm-mini" data-test="ticket-block" :disabled="busy || demo" @click="toggleBlock">{{ selected.blocked ? 'Unblock' : 'Block' }}</button>
@@ -248,6 +252,11 @@ const load = async () => {
 const run = async (fn) => { busy.value = true; error.value = ''; try { await fn(); await load(); } catch (e) { error.value = e.message; } finally { busy.value = false; } };
 const bootstrap = () => run(async () => { const r = await teamApi('bootstrap'); workspaceId.value = r.workspaceId; });
 const saveRepo = () => run(() => teamApi('setPilotRepo', { workspaceId: workspaceId.value, repository: pilotRepo.value }));
+const mergeApprovalOn = computed(() => {
+  const value = board.value.workspace && board.value.workspace.settings && board.value.workspace.settings.mergeApproval;
+  return value === true || value === 'always' || value === 'on' || value === 'required';
+});
+const saveMergeApproval = (event) => run(() => teamApi('setMergeApproval', { workspaceId: workspaceId.value, mergeApproval: !!event.target.checked }));
 const openMessages = async (channelId, toId) => {
   chatOpen.value = true;
   chatChannel.value = channelId || '';

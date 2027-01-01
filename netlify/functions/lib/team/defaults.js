@@ -5,7 +5,7 @@ const DEFAULTS = {
   leaseMaxMinutes: 60,
   maxLeaseMinutes: 240,
   heartbeatMinIntervalSec: 300,
-  mergeApproval: 'always',
+  mergeApproval: false,
   riskyMerge: {
     migrations: true, securityRules: true, auth: true, payments: true, deployConfig: true,
     deletions: true, maxChangedLines: 400, maxChangedFiles: 20, unknownRequiresHuman: true,

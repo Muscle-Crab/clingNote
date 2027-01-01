@@ -366,18 +366,8 @@ async function handoffToBot(db, { workspaceId, botId, toBotId, ticketId, nowMs =
   return { toBotId };
 }
 
-async function automateHandoffReview(db, { workspaceId, ticketId, nowMs = Date.now() }) {
-  const ws = await db.doc(P.workspace(workspaceId)).get();
-  const ticketRef = db.doc(P.ticket(workspaceId, ticketId));
-  const ticket = await ticketRef.get();
-  if (!ticket.exists || ticket.data().status === 'done') return { moved: false };
-  if ((ticket.data().labels || []).includes('personal')) return { moved: false };
-  const cap = (ws.exists && (ws.data().reviewWipLimit || DEFAULTS.reviewWipLimit)) || DEFAULTS.reviewWipLimit;
-  const count = (ws.exists && ws.data().reviewCount) || 0;
-  if (count >= cap) return { moved: false, reason: 'REVIEW_WIP_LIMIT' };
-  await ticketRef.set({ status: 'in_review', updatedAt: new Date(nowMs) }, { merge: true });
-  await db.doc(P.workspace(workspaceId)).set({ reviewCount: count + 1, updatedAt: new Date(nowMs) }, { merge: true });
-  return { moved: true };
+async function automateHandoffReview() {
+  return { moved: false, reason: 'SUBMIT_REQUIRED' };
 }
 
 module.exports = {
