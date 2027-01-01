@@ -84,6 +84,9 @@ await step('TEAM_NOTIFY_SEND delivers pending alerts and a due digest', async ()
   if (!calls.every((p) => p.include_aliases && p.include_aliases.external_id[0] === owner.uid)) {
     throw new Error('push was not targeted at the owner');
   }
+  if (!calls.some((p) => p.url === 'https://clingnote.netlify.app/team')) throw new Error('push link missing TEAM_APP_URL');
+  const alertCalls = calls.filter((p) => p.headings && p.headings.en === 'Team updates');
+  if (!alertCalls.length) throw new Error('burst of pending alerts was not grouped');
   const start = (await db.collection('botOutbox').where('type', '==', 'ticket.started').limit(1).get()).docs[0];
   if (!start || start.data().status !== 'sent') throw new Error('start alert not marked sent');
   const digest = (await db.doc(`botDigests/${workspaceId}_${owner.uid}_2026-12-31`).get()).data();

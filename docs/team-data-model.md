@@ -55,7 +55,7 @@ Implemented in `netlify/functions/lib/team/claims.js`.
 8. Worker writes must present the current attempt and fencing token. Expired or revoked leases are rejected even before a sweep runs.
 9. Lease expiry returns the ticket to Ready with `interrupted`. Urgent tickets, or a second failure, become Blocked.
 
-Pilot defaults: one bot named Crabby, repository `Muscle-Crab/clingNote` until Dalton chooses another (`TEAM_PILOT_REPO` or the workspace `pilot.repository` field), human OK only on risky merges, daily digest plus urgent pings. Start and finish alerts are pending immediately; other non-urgent events wait for the digest. Heartbeats never notify. Delivery stays off unless `TEAM_NOTIFY_SEND=1`, and CI never sends. Push uses the existing OneSignal setup. ClingNote has no email service.
+Pilot defaults: one bot named Crabby, repository `Muscle-Crab/clingNote` until Dalton chooses another (`TEAM_PILOT_REPO` or the workspace `pilot.repository` field), human OK only on risky merges, daily digest plus urgent pings. Start and finish alerts are pending immediately; other non-urgent events wait for the digest. Heartbeats never notify. Delivery stays off unless `TEAM_NOTIFY_SEND=1`, and CI never sends. When several pending alerts are waiting for the same owner, they go out as one push. Push uses the existing OneSignal setup and links to `TEAM_APP_URL` plus `/team`. OneSignal web push is still restricted to clingnote.com until Dalton approves adding clingnote.netlify.app. ClingNote has no email service.
 
 ## Owner decisions recorded in settings
 
