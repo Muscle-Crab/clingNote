@@ -548,6 +548,42 @@ service cloud.firestore {
         && get(path).data.get('type', '') == 'human'
         && get(path).data.get('status', '') == 'active';
     }
+    function teamChannelReadable(workspaceId, channelId) {
+      let dmOk = !channelId.matches('dm_.*')
+        || (exists(/databases/$(database)/documents/botWorkspaces/$(workspaceId)/channels/$(channelId))
+          && request.auth.uid in get(/databases/$(database)/documents/botWorkspaces/$(workspaceId)/channels/$(channelId)).data.get('participants', []));
+      let ticketOk = !channelId.matches('ticket_.*')
+        || (exists(/databases/$(database)/documents/botWorkspaces/$(workspaceId)/channels/$(channelId))
+          && teamTicketReadable(workspaceId, get(/databases/$(database)/documents/botWorkspaces/$(workspaceId)/channels/$(channelId)).data.get('ticketId', '')));
+      return dmOk && ticketOk;
+    }
+    function teamPrReadable(workspaceId) {
+      return !('ticketId' in resource.data)
+        || resource.data.ticketId == null
+        || teamTicketReadable(workspaceId, resource.data.ticketId);
+    }
+    function teamLeaseReadable(workspaceId) {
+      return !('ticketId' in resource.data)
+        || resource.data.ticketId == null
+        || teamTicketReadable(workspaceId, resource.data.ticketId);
+    }
+    function teamAuditReadable(workspaceId) {
+      let channelId = resource.data.get('detail', {}).get('channelId', '');
+      return channelId.matches('dm_.*')
+        ? request.auth.uid in resource.data.get('participants', [])
+        : (!('ticketId' in resource.data)
+          || resource.data.ticketId == null
+          || teamTicketReadable(workspaceId, resource.data.ticketId));
+    }
+    function teamTicketDataReadable(data) {
+      return !('personal' in data.get('labels', []))
+        || data.get('reporterId', '') == request.auth.uid
+        || data.get('assigneeHumanUid', '') == request.auth.uid;
+    }
+    function teamTicketReadable(workspaceId, ticketId) {
+      let path = /databases/$(database)/documents/botWorkspaces/$(workspaceId)/tickets/$(ticketId);
+      return teamHumanMember(workspaceId) && exists(path) && teamTicketDataReadable(get(path).data);
+    }
 
     match /botWorkspaces/{workspaceId} {
       allow read: if teamHumanMember(workspaceId);
@@ -562,10 +598,12 @@ service cloud.firestore {
         allow write: if false;
       }
       match /tickets/{ticketId} {
-        allow read: if teamHumanMember(workspaceId);
+        allow get: if teamHumanMember(workspaceId) && teamTicketDataReadable(resource.data);
+        allow list: if false;
         allow write: if false;
         match /handoffs/{handoffId} {
-          allow read: if teamHumanMember(workspaceId);
+          allow get: if teamTicketReadable(workspaceId, ticketId);
+          allow list: if false;
           allow write: if false;
         }
       }
@@ -578,8 +616,34 @@ service cloud.firestore {
         allow write: if false;
       }
       match /leases/{leaseId} {
-        allow read: if teamHumanMember(workspaceId);
+        allow get: if teamHumanMember(workspaceId) && teamLeaseReadable(workspaceId);
+        allow list: if false;
         allow write: if false;
+      }
+      match /audit/{eventId} {
+        allow get: if teamHumanMember(workspaceId) && teamAuditReadable(workspaceId);
+        allow list: if false;
+        allow write: if false;
+      }
+      match /prs/{prId} {
+        allow get: if teamHumanMember(workspaceId) && teamPrReadable(workspaceId);
+        allow list: if false;
+        allow write: if false;
+      }
+      match /imports/{importId} {
+        allow get: if teamHumanMember(workspaceId) && resource.data.uid == request.auth.uid;
+        allow list: if false;
+        allow write: if false;
+      }
+      match /channels/{channelId} {
+        allow get: if teamHumanMember(workspaceId) && teamChannelReadable(workspaceId, channelId);
+        allow list: if false;
+        allow write: if false;
+        match /messages/{messageId} {
+          allow get: if teamHumanMember(workspaceId) && teamChannelReadable(workspaceId, channelId);
+          allow list: if false;
+          allow write: if false;
+        }
       }
     }
 
@@ -601,6 +665,9 @@ service cloud.firestore {
     match /botIdempotency/{id} { allow read, write: if false; }
     match /botOutbox/{id} { allow read, write: if false; }
     match /botDigests/{id} { allow read, write: if false; }
+    match /botGithubTokens/{botId} { allow read, write: if false; }
+    match /botWorkSecrets/{id} { allow read, write: if false; }
+    match /botTaskLocks/{uid} { allow read, write: if false; }
     // ===== ClingNote Team (bot workspace) END =====
 
     // Default deny all other collections

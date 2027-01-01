@@ -86,6 +86,10 @@
             <label class="pf-row"><span class="pf-ico" aria-hidden="true">🔒</span><span class="pf-row-title">Lock-in<small class="pf-dl-sub">8-hour lock: a timed day that shuts the app at the end. On for new accounts; turn it off here, or skip a single day.</small></span>
               <input type="checkbox" role="switch" class="pf-switch" data-test="lock-in-toggle" :checked="lockIn.enabled" :disabled="!lockIn.loaded" @change="onLockInToggle($event.target.checked)" /></label>
             <button type="button" class="pf-row pf-row--divided" data-test="locked-apps-row" :disabled="lockedApps.disabled || lockedAppsBusy" :aria-disabled="lockedApps.disabled" @click="onPickLockedApps"><span class="pf-ico" aria-hidden="true">📵</span><span class="pf-row-title">Locked apps<small class="pf-dl-sub" data-test="locked-apps-sub">{{ lockedApps.sub }}</small></span><span v-if="!lockedApps.disabled" class="pf-chev" aria-hidden="true">›</span></button>
+            <label class="pf-row pf-row--divided" data-test="must-do-lock-row"><span class="pf-ico" aria-hidden="true">☑️</span><span class="pf-row-title">Must-do lock<small class="pf-dl-sub" data-test="must-do-lock-sub">{{ mustDoLock.sub }}</small></span>
+              <input type="time" class="pf-time" data-test="must-do-lock-time" :value="mustDoLock.morningTime" @change="onMustDoTime($event.target.value)" />
+              <input type="checkbox" role="switch" class="pf-switch" data-test="must-do-lock-toggle" :checked="mustDoLock.enabled" @change="onMustDoToggle($event.target.checked)" />
+              <button v-if="mustDoLock.locked" type="button" class="pf-mini" data-test="must-do-emergency" @click="onMustDoEmergency">Unlock</button></label>
             <label v-if="false" class="pf-row pf-row--divided" data-test="wake-lock-row"><span class="pf-ico" aria-hidden="true">🌅</span><span class="pf-row-title">Lock at wake-up<small class="pf-dl-sub" data-test="wake-lock-sub">{{ wakeLockSub }}</small></span>
               <input type="checkbox" role="switch" class="pf-switch" data-test="wake-lock-toggle" :checked="lockIn.wakeAuto" :disabled="!lockIn.loaded || (!lockIn.wakeAuto && !!wakeLockBlock)" @change="onWakeLockToggle($event.target.checked)" /></label>
             <label v-if="lockIn.enabled" class="pf-row pf-row--divided" data-test="lock-end-alert-row"><span class="pf-ico" aria-hidden="true">📣</span><span class="pf-row-title">Lock-end alert<small class="pf-dl-sub">How hard ClingNote alerts you when a lock ends</small></span>
@@ -231,10 +235,57 @@ onBeforeUnmount(() => stopFocusMode());
 const lockSt = ref({ authorization: 'unsupported', selectionCount: 0 });
 if (lockAvailable()) clingLock.status().then((r) => { if (r) lockSt.value = r; }).catch(() => {});
 // Settings "Locked apps": same flow as the assistant's pick_apps (HomeView). Disabled during any lock (src/utils/lockedAppsRow.js).
-const lockedApps = computed(() => lockedAppsRow({ native: lockAvailable(), status: lockSt.value }));
+const lockPickError = ref('');
+const lockedApps = computed(() => {
+  const row = lockedAppsRow({ native: lockAvailable(), status: lockSt.value });
+  return lockPickError.value ? { ...row, sub: lockPickError.value } : row;
+});
 const lockedAppsBusy = ref(false);
+const mustDoLock = ref({ enabled: false, morningTime: '07:00', locked: false, sub: 'Locks picked apps until must-do tasks are done' });
+const loadMustDoLock = async () => {
+  try {
+    const s = await teamApi('session');
+    const ws = (s.workspaces || [])[0];
+    if (!ws) return;
+    const st = await teamApi('taskLockStatus', { workspaceId: ws.id || ws.workspaceId });
+    mustDoLock.value = { ...st, sub: st.locked ? 'Locked until must-do tasks are done' : (st.enabled ? `Locks at ${st.morningTime} or while a must-do is open` : 'Off') };
+  } catch (e) { /* Team may be hidden for this account */ }
+};
+const onMustDoToggle = async (on) => {
+  try {
+    const s = await teamApi('session');
+    const ws = (s.workspaces || [])[0];
+    if (!ws) return;
+    await teamApi('setTaskLock', { workspaceId: ws.id || ws.workspaceId, enabled: !!on, morningTime: mustDoLock.value.morningTime });
+    await loadMustDoLock();
+    await syncMustDoLock();
+  } catch (e) { console.warn('must-do lock', e && e.message); }
+};
+const onMustDoTime = async (morningTime) => {
+  mustDoLock.value = { ...mustDoLock.value, morningTime };
+  try {
+    const s = await teamApi('session');
+    const ws = (s.workspaces || [])[0];
+    if (!ws) return;
+    await teamApi('setTaskLock', { workspaceId: ws.id || ws.workspaceId, enabled: mustDoLock.value.enabled, morningTime });
+    await syncMustDoLock();
+  } catch (e) { console.warn('must-do lock time', e && e.message); }
+};
+const onMustDoEmergency = async () => {
+  try {
+    const s = await teamApi('session');
+    const ws = (s.workspaces || [])[0];
+    if (!ws) return;
+    try { await teamApi('emergencyUnlock', { workspaceId: ws.id || ws.workspaceId }); } catch (e) { if (e.code !== 'WAIT_REQUIRED') throw e; }
+    await new Promise((r) => setTimeout(r, (mustDoLock.value.emergencyWaitSec || 30) * 1000));
+    await teamApi('emergencyUnlock', { workspaceId: ws.id || ws.workspaceId });
+    await syncMustDoLock();
+    await loadMustDoLock();
+  } catch (e) { console.warn('must-do emergency', e && e.message); }
+};
+onMounted(() => { loadMustDoLock(); });
 const onPickLockedApps = async () => {
-  if (lockedAppsBusy.value) return; lockedAppsBusy.value = true;
+  if (lockedAppsBusy.value) return; lockedAppsBusy.value = true; lockPickError.value = '';
   try {
     const st = await clingLock.status().catch(() => null); if (st) lockSt.value = st;
     if (lockedAppsRow({ native: lockAvailable(), status: lockSt.value }).disabled) return; // a lock started since the last read
@@ -242,7 +293,8 @@ const onPickLockedApps = async () => {
     const r = await clingLock.pickApps();
     if (r && r.saved) { try { localStorage.setItem(LOCK_PREF, '1'); } catch (e) { /* ignore */ } window.dispatchEvent(new Event('cling:applock-changed')); }
     const s2 = await clingLock.status().catch(() => null); if (s2) lockSt.value = s2;
-  } finally { lockedAppsBusy.value = false; }
+  } catch (e) { lockPickError.value = (e && e.message) || 'Could not update locked apps.'; }
+  finally { lockedAppsBusy.value = false; }
 };
 const wakeLockBlock = computed(() => wakeLockNote({ native: lockAvailable(), authorized: lockSt.value.authorization === 'approved', selectionCount: lockSt.value.selectionCount || 0, wakeTime: '00:00' } /* the wake time itself is checked on Home */));
 const wakeLockSub = computed(() => wakeLockBlock.value || 'Your picked apps lock at your wake time for your day length, even when ClingNote is closed. Skip lock-in today still works.');
@@ -256,6 +308,8 @@ const lockEndAlert = ref((() => { try { return localStorage.getItem(LOCK_END_KEY
 if (lockAvailable()) clingLock.setLockEndAlert().then((r) => { if (r && r.level) lockEndAlert.value = r.level; }).catch(() => {});
 const onLockEndAlert = (v) => { lockEndAlert.value = v; try { localStorage.setItem(LOCK_END_KEY, v); } catch (e) { /* ignore */ } if (lockAvailable()) clingLock.setLockEndAlert(v).catch(() => {}); };
 import { clingLock, lockAvailable } from '@/native/clingNative';
+import { teamApi } from '@/composables/useTeam';
+import { syncMustDoLock } from '@/utils/mustDoLock';
 import { lockedAppsRow } from '@/utils/lockedAppsRow';
 import { LOCK_PREF } from '@/utils/appLock';
 import PushSettings from '@/components/PushSettings.vue';
