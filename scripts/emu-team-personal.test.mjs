@@ -30,6 +30,40 @@ await step('personal items stay off the bot board and can be assigned to Dalton 
   if (list.backlog.length !== 2) throw new Error('expected 2 backlog personal items');
 });
 
+await step('photo import falls back to text when no provider key is set', async () => {
+  const saved = { o: process.env.OPENAI_API_KEY, g: process.env.GEMINI_API_KEY };
+  delete process.env.OPENAI_API_KEY;
+  delete process.env.GEMINI_API_KEY;
+  try {
+    await dispatch(db, owner, { action: 'importPersonal', workspaceId, imageBase64: 'abc', mimeType: 'image/png' });
+    throw new Error('photo import should require a provider key');
+  } catch (e) {
+    if (e.code !== 'PHOTO_IMPORT_UNAVAILABLE') throw e;
+  } finally {
+    if (saved.o) process.env.OPENAI_API_KEY = saved.o; else delete process.env.OPENAI_API_KEY;
+    if (saved.g) process.env.GEMINI_API_KEY = saved.g; else delete process.env.GEMINI_API_KEY;
+  }
+  const personal = require('../netlify/functions/lib/team/personal.js');
+  try {
+    await personal.importDraft(db, {
+      workspaceId, uid: owner.uid, imageBase64: 'abc', mimeType: 'application/pdf', nowMs: Date.now(),
+      env: { OPENAI_API_KEY: 'sk-test' },
+      fetchImpl: async () => { throw new Error('unsupported photo type must not be sent'); },
+    });
+    throw new Error('unsupported photo type should be rejected');
+  } catch (e) {
+    if (e.code !== 'BAD_REQUEST') throw e;
+  }
+  const draft = await personal.importDraft(db, {
+    workspaceId, uid: owner.uid, imageBase64: 'abc', mimeType: 'image/png', nowMs: Date.now(),
+    env: { OPENAI_API_KEY: 'sk-test' },
+    fetchImpl: async () => ({ ok: true, json: async () => ({ choices: [{ message: { content: '[{"title":"Photo task"}]' } }] }) }),
+  });
+  if (draft.source !== 'photo' || draft.extracted[0].title !== 'Photo task') throw new Error('photo extract failed');
+  const accepted = await dispatch(db, owner, { action: 'acceptPersonalImport', workspaceId, importId: draft.importId, accepted: draft.extracted });
+  if (accepted.bucket !== 'backlog') throw new Error('photo import auto-scheduled');
+});
+
 await step('imported notes are reviewed, then accepted into backlog with no date', async () => {
   const draft = await dispatch(db, owner, { action: 'importPersonal', workspaceId, text: 'Renew passport\nEmail accountant' });
   if (draft.extracted.length !== 2) throw new Error('extract failed');
