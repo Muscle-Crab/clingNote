@@ -2,6 +2,7 @@
 const P = require('./paths');
 const { writeAudit } = require('./audit');
 const { loadHuman, requireWrite } = require('./access');
+const personal = require('./personal');
 
 const err = (status, code, message) => Object.assign(new Error(message), { status, code });
 const clip = (s, n) => String(s || '').trim().slice(0, n);
@@ -79,6 +80,20 @@ async function listMessages(db, { workspaceId, channelId, limit = 50 }) {
     .slice(-limit);
 }
 
+async function assertTicketChannelAccess(db, workspaceId, channelId, ticketId, actor) {
+  const id = ticketId || (String(channelId || '').startsWith('ticket_') ? String(channelId).slice(7) : null);
+  if (!id) return;
+  const snap = await db.doc(P.ticket(workspaceId, id)).get();
+  if (!snap.exists) throw err(404, 'NOT_FOUND', 'Ticket not found');
+  if (actor.type === 'bot') {
+    if (personal.isPersonal(snap.data()) && snap.data().assigneeBotId !== actor.id) {
+      throw err(404, 'NOT_FOUND', 'Ticket not found');
+    }
+    return;
+  }
+  personal.assertHumanTicketAccess(snap.data(), actor.id);
+}
+
 async function humanPost(db, { workspaceId, uid, name, channelId, text, attachments, ticketId, toId, nowMs = Date.now() }) {
   const member = await loadHuman(db, workspaceId, uid);
   requireWrite(member);
@@ -86,6 +101,7 @@ async function humanPost(db, { workspaceId, uid, name, channelId, text, attachme
   if (toId) id = dmId(uid, toId);
   if (ticketId && !channelId) id = ticketChannel(ticketId);
   await assertChannelAccess(db, workspaceId, id, uid);
+  await assertTicketChannelAccess(db, workspaceId, id, ticketId, { type: 'human', id: uid });
   return postMessage(db, {
     workspaceId, channelId: id, ticketId, text, attachments, nowMs,
     author: { id: uid, type: 'human', name: name || member.displayName },
@@ -98,7 +114,8 @@ async function humanList(db, { workspaceId, uid, channelId, ticketId, toId }) {
   if (toId) id = dmId(uid, toId);
   if (ticketId && !channelId) id = ticketChannel(ticketId);
   await assertChannelAccess(db, workspaceId, id, uid);
+  await assertTicketChannelAccess(db, workspaceId, id, ticketId, { type: 'human', id: uid });
   return { channelId: id, messages: await listMessages(db, { workspaceId, channelId: id }) };
 }
 
-module.exports = { dmId, ticketChannel, parseMentions, postMessage, listMessages, humanPost, humanList, ensureChannel, assertChannelAccess, dmParticipants };
+module.exports = { dmId, ticketChannel, parseMentions, postMessage, listMessages, humanPost, humanList, ensureChannel, assertChannelAccess, assertTicketChannelAccess, dmParticipants };

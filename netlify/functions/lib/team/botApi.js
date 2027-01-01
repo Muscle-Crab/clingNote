@@ -8,6 +8,7 @@ const { writeAudit } = require('./audit');
 const { DEFAULTS } = require('./defaults');
 const github = require('./github');
 const messages = require('./messages');
+const personal = require('./personal');
 
 const err = (status, code, message, extra) => Object.assign(new Error(message), { status, code, extra });
 
@@ -72,8 +73,14 @@ async function currentTicket(db, auth) {
 }
 
 function botCanSeeTicket(ticket, botId) {
-  if (!(ticket.labels || []).includes('personal')) return true;
+  if (!personal.isPersonal(ticket)) return true;
   return ticket.assigneeBotId === botId;
+}
+
+async function loadBotTicket(db, workspaceId, ticketId, botId) {
+  const snap = await db.doc(P.ticket(workspaceId, ticketId)).get();
+  if (!snap.exists || !botCanSeeTicket(snap.data(), botId)) throw err(404, 'NOT_FOUND', 'Ticket not found');
+  return snap;
 }
 
 async function listTickets(db, auth, query = {}) {
@@ -87,9 +94,7 @@ async function listTickets(db, auth, query = {}) {
 
 async function getTicket(db, auth, ticketId) {
   requireScope(auth.scopes, 'tickets:read');
-  const snap = await db.doc(P.ticket(auth.workspaceId, ticketId)).get();
-  if (!snap.exists) throw err(404, 'NOT_FOUND', 'Ticket not found');
-  if (!botCanSeeTicket(snap.data(), auth.botId)) throw err(404, 'NOT_FOUND', 'Ticket not found');
+  const snap = await loadBotTicket(db, auth.workspaceId, ticketId, auth.botId);
   const handoffs = await db.collection(P.handoffs(auth.workspaceId, ticketId)).get();
   return { ticket: { id: snap.id, ...snap.data() }, handoffs: handoffs.docs.map((d) => ({ id: d.id, ...d.data() })) };
 }
@@ -104,6 +109,7 @@ async function claimNext(db, auth, { idempotencyKey, nowMs }) {
 
 async function claimTicket(db, auth, { ticketId, idempotencyKey, nowMs }) {
   requireScope(auth.scopes, 'tickets:claim');
+  await loadBotTicket(db, auth.workspaceId, ticketId, auth.botId);
   const result = await claims.claimTicket(db, { workspaceId: auth.workspaceId, botId: auth.botId, ticketId, idempotencyKey, nowMs });
   await writeAudit(db, { workspaceId: auth.workspaceId, actorType: 'bot', actorId: auth.botId, actorName: auth.bot.displayName, action: 'ticket.claim', ticketId, nowMs });
   return result;
@@ -126,10 +132,9 @@ async function handoff(db, auth, { leaseId, attempt, fencingToken, idempotencyKe
 
 async function updateTicket(db, auth, { ticketId, leaseId, attempt, fencingToken, patch, nowMs }) {
   requireScope(auth.scopes, 'tickets:write');
+  const snap = await loadBotTicket(db, auth.workspaceId, ticketId, auth.botId);
   await claims.assertLease(db, { workspaceId: auth.workspaceId, botId: auth.botId, ticketId, leaseId, attempt, fencingToken, nowMs });
   const ref = db.doc(P.ticket(auth.workspaceId, ticketId));
-  const snap = await ref.get();
-  if (!snap.exists) throw err(404, 'NOT_FOUND', 'Ticket not found');
   const allowed = ['goal', 'acceptanceCriteria', 'outOfScope', 'stopIf', 'proofRequired'];
   const next = { updatedAt: new Date(nowMs), version: (snap.data().version || 1) + 1 };
   allowed.forEach((k) => { if (Object.prototype.hasOwnProperty.call(patch || {}, k)) next[k] = patch[k]; });
@@ -175,9 +180,8 @@ async function createTicket(db, auth, { fields, nowMs }) {
 
 async function flagStuck(db, auth, { ticketId, reason, nowMs }) {
   requireScope(auth.scopes, 'tickets:write');
+  const snap = await loadBotTicket(db, auth.workspaceId, ticketId, auth.botId);
   const ref = db.doc(P.ticket(auth.workspaceId, ticketId));
-  const snap = await ref.get();
-  if (!snap.exists) throw err(404, 'NOT_FOUND', 'Ticket not found');
   const ticket = snap.data();
   const statusSnap = await db.doc(P.botStatus(auth.workspaceId, auth.botId)).get();
   const status = statusSnap.exists ? statusSnap.data() : {};
@@ -224,6 +228,7 @@ async function route(db, auth, { method, path, query, body, headers, nowMs = Dat
   const link = /^\/tickets\/([^/]+)\/pr$/.exec(p);
   if (method === 'POST' && link) {
     requireScope(auth.scopes, 'prs:write');
+    await loadBotTicket(db, auth.workspaceId, link[1], auth.botId);
     return github.linkPullRequest(db, {
       workspaceId: auth.workspaceId, ticketId: link[1], pr: body || {}, nowMs,
       actor: { type: 'bot', id: auth.botId, name: auth.bot.displayName },
@@ -233,12 +238,15 @@ async function route(db, auth, { method, path, query, body, headers, nowMs = Dat
     requireScope(auth.scopes, 'messages:read');
     const channelId = (query && query.channelId) || 'general';
     await messages.assertChannelAccess(db, auth.workspaceId, channelId, auth.botId);
+    await messages.assertTicketChannelAccess(db, auth.workspaceId, channelId, query && query.ticketId, { type: 'bot', id: auth.botId });
     return { channelId, messages: await messages.listMessages(db, { workspaceId: auth.workspaceId, channelId }) };
   }
   if (method === 'POST' && p === '/messages') {
     requireScope(auth.scopes, 'messages:write');
+    const channelId = (body && body.channelId) || 'general';
+    await messages.assertTicketChannelAccess(db, auth.workspaceId, channelId, body && body.ticketId, { type: 'bot', id: auth.botId });
     return messages.postMessage(db, {
-      workspaceId: auth.workspaceId, channelId: (body && body.channelId) || 'general',
+      workspaceId: auth.workspaceId, channelId,
       text: body && body.text, attachments: body && body.attachments, ticketId: body && body.ticketId, nowMs,
       author: { id: auth.botId, type: 'bot', name: auth.bot.displayName },
     });

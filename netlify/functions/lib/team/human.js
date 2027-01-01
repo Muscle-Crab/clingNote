@@ -92,10 +92,11 @@ async function createTicket(db, { workspaceId, uid, name, fields, nowMs = Date.n
   const title = clip(fields.title, 140);
   if (!title) throw err(400, 'BAD_REQUEST', 'Title required');
   const ticketId = `t_${id()}`;
+  const labels = Array.isArray(fields.labels) ? fields.labels.filter((l) => l && l !== 'personal') : [];
   const ticket = await model.createTicket(db, {
     workspaceId, ticketId, projectId: fields.projectId || 'cn', nowMs,
     fields: {
-      ...fields, title, reporterId: uid,
+      ...fields, title, reporterId: uid, labels,
       status: fields.status === 'backlog' ? 'backlog' : (fields.status || 'ready'),
       acceptanceCriteria: Array.isArray(fields.acceptanceCriteria) ? fields.acceptanceCriteria.map((x) => clip(x, 200)).filter(Boolean).slice(0, 20) : [],
     },
@@ -104,15 +105,24 @@ async function createTicket(db, { workspaceId, uid, name, fields, nowMs = Date.n
   return { ticketId, ticket };
 }
 
+async function loadHumanTicket(db, workspaceId, ticketId, uid) {
+  const snap = await db.doc(P.ticket(workspaceId, ticketId)).get();
+  if (!snap.exists) throw err(404, 'NOT_FOUND', 'Ticket not found');
+  personal.assertHumanTicketAccess(snap.data(), uid);
+  return snap;
+}
+
 async function updateTicket(db, { workspaceId, uid, name, ticketId, patch, nowMs = Date.now() }) {
   const member = await loadHuman(db, workspaceId, uid);
   requireWrite(member);
   const ref = db.doc(P.ticket(workspaceId, ticketId));
-  const snap = await ref.get();
-  if (!snap.exists) throw err(404, 'NOT_FOUND', 'Ticket not found');
+  const snap = await loadHumanTicket(db, workspaceId, ticketId, uid);
   const allowed = ['title', 'goal', 'acceptanceCriteria', 'outOfScope', 'stopIf', 'priority', 'repo', 'blockedByIds', 'childIds', 'parentId', 'important', 'rank', 'preferredBotId', 'proofRequired', 'labels'];
   const next = { updatedAt: new Date(nowMs), version: (snap.data().version || 1) + 1 };
   allowed.forEach((k) => { if (Object.prototype.hasOwnProperty.call(patch, k)) next[k] = patch[k]; });
+  if (Object.prototype.hasOwnProperty.call(patch, 'labels')) {
+    next.labels = personal.assertPersonalLabelChange(snap.data(), uid, patch.labels);
+  }
   if (next.title) next.title = clip(next.title, 140);
   if (patch.requirementsBump) next.requirementsVersion = (snap.data().requirementsVersion || 1) + 1;
   await ref.set(next, { merge: true });
@@ -129,6 +139,7 @@ async function moveTicket(db, { workspaceId, uid, name, ticketId, status, nowMs 
     const [wsSnap, ticketSnap] = await Promise.all([tx.get(wsRef), tx.get(ticketRef)]);
     if (!ticketSnap.exists) throw err(404, 'NOT_FOUND', 'Ticket not found');
     const ticket = ticketSnap.data();
+    personal.assertHumanTicketAccess(ticket, uid);
     const from = ticket.status;
     assertMove(from, status);
     if (status === 'in_progress') throw err(409, 'CLAIM_REQUIRED', 'In progress starts when a bot claims the ticket');
@@ -154,8 +165,7 @@ async function setBlocked(db, { workspaceId, uid, name, ticketId, blocked, reaso
   const member = await loadHuman(db, workspaceId, uid);
   requireWrite(member);
   const ref = db.doc(P.ticket(workspaceId, ticketId));
-  const snap = await ref.get();
-  if (!snap.exists) throw err(404, 'NOT_FOUND', 'Ticket not found');
+  const snap = await loadHumanTicket(db, workspaceId, ticketId, uid);
   await ref.set({
     blocked: !!blocked, blockedReason: blocked ? clip(reason, 240) || 'Blocked' : null,
     updatedAt: new Date(nowMs), version: (snap.data().version || 1) + 1,
@@ -167,6 +177,7 @@ async function setBlocked(db, { workspaceId, uid, name, ticketId, blocked, reaso
 async function assignTicket(db, { workspaceId, uid, name, ticketId, botId, nowMs = Date.now() }) {
   const member = await loadHuman(db, workspaceId, uid);
   requireAdmin(member);
+  await loadHumanTicket(db, workspaceId, ticketId, uid);
   const result = await claims.assignTicket(db, {
     workspaceId, botId, ticketId, assignedBy: uid, balanceOverride: true,
     idempotencyKey: `assign-${ticketId}-${botId}-${nowMs}`, nowMs,
@@ -259,12 +270,8 @@ async function stopBot(db, { workspaceId, uid, name, botId, nowMs = Date.now() }
 
 async function ticketDetail(db, { workspaceId, uid, ticketId }) {
   await loadHuman(db, workspaceId, uid);
-  const snap = await db.doc(P.ticket(workspaceId, ticketId)).get();
-  if (!snap.exists) throw err(404, 'NOT_FOUND', 'Ticket not found');
+  const snap = await loadHumanTicket(db, workspaceId, ticketId, uid);
   const ticket = snap.data();
-  if ((ticket.labels || []).includes('personal') && !personal.ownsPersonal(ticket, uid)) {
-    throw err(404, 'NOT_FOUND', 'Ticket not found');
-  }
   const handoffs = await db.collection(P.handoffs(workspaceId, ticketId)).get();
   const prId = snap.data().currentPrId;
   const prSnap = prId ? await db.doc(P.pr(workspaceId, prId)).get() : null;
@@ -278,10 +285,17 @@ async function ticketDetail(db, { workspaceId, uid, ticketId }) {
 async function linkPr(db, { workspaceId, uid, name, ticketId, pr, nowMs = Date.now() }) {
   const member = await loadHuman(db, workspaceId, uid);
   requireWrite(member);
+  await loadHumanTicket(db, workspaceId, ticketId, uid);
   return github.linkPullRequest(db, { workspaceId, actor: { type: 'human', id: uid, name: name || member.displayName }, ticketId, pr, nowMs });
 }
 
-async function approvePrMerge(db, ctx) { return github.approveMerge(db, ctx); }
+async function approvePrMerge(db, { workspaceId, uid, name, prId, nowMs = Date.now() }) {
+  await loadHuman(db, workspaceId, uid);
+  const snap = await db.doc(P.pr(workspaceId, prId)).get();
+  if (!snap.exists) throw err(404, 'NOT_FOUND', 'PR link not found');
+  if (snap.data().ticketId) await loadHumanTicket(db, workspaceId, snap.data().ticketId, uid);
+  return github.approveMerge(db, { workspaceId, uid, name, prId, nowMs });
+}
 async function saveGithubToken(db, ctx) { return github.saveBotGithubToken(db, ctx); }
 async function postMessage(db, ctx) { return messages.humanPost(db, ctx); }
 async function listMessages(db, ctx) { return messages.humanList(db, ctx); }
