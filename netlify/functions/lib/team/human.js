@@ -364,15 +364,6 @@ async function startTicketNow(db, { workspaceId, uid, name, ticketId, nowMs = Da
     idempotencyKey: `start-${ticketId}-${bot.id}-${nowMs}`, nowMs,
   });
   await db.doc(P.ticket(workspaceId, ticketId)).set({ nextUp: false, nextUpReason: null }, { merge: true });
-  const { outboxRecord, writeOutbox } = require('./outbox');
-  await db.runTransaction(async (tx) => {
-    writeOutbox(tx, db, outboxRecord({
-      eventId: `${workspaceId}_${ticketId}_wake_${bot.id}_${nowMs}`,
-      workspaceId, type: 'bot.wake', recipientBotId: bot.id, ticketId, botId: bot.id,
-      title: 'Wake', body: `${bot.displayName || bot.id} should start ${ticket.key || ticketId}`,
-      nowMs,
-    }));
-  });
   await writeAudit(db, {
     workspaceId, actorType: 'bot', actorId: bot.id, actorName: bot.verifiedName || bot.displayName || bot.id,
     action: 'ticket.started', ticketId, detail: { startedBy: uid }, nowMs,
@@ -640,6 +631,7 @@ async function addTrustedAccount(db, ctx) { return trusted.addTrustedAccount(db,
 async function removeTrustedAccount(db, ctx) { return trusted.removeTrustedAccount(db, ctx); }
 async function setWakeUrl(db, ctx) { return wake.setWakeUrl(db, ctx); }
 async function testWake(db, ctx) { return wake.testWake(db, ctx); }
+async function getWakeSecret(db, ctx) { return wake.getWakeSecret(db, ctx); }
 async function ownerHomeView(db, ctx) { return ownerHome(db, ctx); }
 
 const ACTIONS = {
@@ -649,7 +641,7 @@ const ACTIONS = {
   postMessage, listMessages, listPersonal, createPersonal, importPersonal, acceptPersonalImport,
   taskLockStatus, setTaskLock, completePersonal, emergencyUnlock, noteLockAppsChanged,
   setMemberRole, reassignLive, rankTicket, ownerDashboard, attachScreenshot, readScreenshot, renameAccountLabel,
-  addTrustedAccount, removeTrustedAccount, setWakeUrl, testWake, ownerHome: ownerHomeView, listActivity, startTicketNow,
+  addTrustedAccount, removeTrustedAccount, setWakeUrl, testWake, getWakeSecret, ownerHome: ownerHomeView, listActivity, startTicketNow,
 };
 
 const IDENTITY_FIELDS = ['uid', 'email', 'name', 'emailVerified', 'email_verified', 'nowMs'];

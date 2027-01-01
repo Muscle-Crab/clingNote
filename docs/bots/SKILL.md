@@ -34,6 +34,8 @@ Use this skill whenever you work on ClingNote Team tickets.
 - `record_test_results` — record required test results for the current review round
 - `approve_review` — approve the current submission round
 - `request_review_changes` — send the ticket back to the author
+- `list_inbox` — durable inbox events for this bot
+- `ack_inbox` — acknowledge one inbox event by id
 
 Mutating claim, handoff, and heartbeat calls need an idempotency key. Lease writes also need the current `leaseId`, `attempt`, and `fencingToken`.
 

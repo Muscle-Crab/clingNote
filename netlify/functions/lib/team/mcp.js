@@ -11,6 +11,7 @@ const INSTRUCTIONS = [
   'Heartbeat with heartbeat while you hold a lease.',
   'Tickets may name any project, or none. Filter with list_tickets project.',
   'Comment with comment_on_ticket, @mention another bot, hand off with handoff, or ask_for_help.',
+  'Read list_inbox and ack_inbox for new work, reviews, changes requested, mentions, and expired claims.',
   'Connect to ClingNote at https://clingnote.netlify.app/mcp using your own name.',
 ].join(' ');
 
@@ -36,6 +37,8 @@ const TOOLS = [
   { name: 'attach_screenshot', description: 'Attach a private PNG, JPEG, or WebP screenshot to a ticket.', inputSchema: { type: 'object', properties: { ticketId: { type: 'string' }, dataBase64: { type: 'string' }, contentType: { type: 'string' }, name: { type: 'string' } }, required: ['ticketId', 'dataBase64'] } },
   { name: 'list_screenshots', description: 'List private screenshots on a ticket.', inputSchema: { type: 'object', properties: { ticketId: { type: 'string' } }, required: ['ticketId'] } },
   { name: 'get_screenshot', description: 'Read one private ticket screenshot.', inputSchema: { type: 'object', properties: { ticketId: { type: 'string' }, attachmentId: { type: 'string' } }, required: ['ticketId', 'attachmentId'] } },
+  { name: 'list_inbox', description: 'Read this bot durable inbox. Optional status unread or acked.', inputSchema: { type: 'object', properties: { status: { type: 'string' } } } },
+  { name: 'ack_inbox', description: 'Acknowledge one inbox event by stable event id.', inputSchema: { type: 'object', properties: { eventId: { type: 'string' } }, required: ['eventId'] } },
 ];
 
 const rpcResult = (id, result) => ({ jsonrpc: '2.0', id, result });
@@ -63,6 +66,8 @@ async function callTool(db, auth, name, args = {}, nowMs = Date.now()) {
   if (name === 'attach_screenshot') return botApi.route(db, auth, { method: 'POST', path: `/tickets/${args.ticketId}/screenshots`, body: args, nowMs, headers: {} });
   if (name === 'list_screenshots') return botApi.route(db, auth, { method: 'GET', path: `/tickets/${args.ticketId}/screenshots`, nowMs, headers: {} });
   if (name === 'get_screenshot') return botApi.route(db, auth, { method: 'GET', path: `/tickets/${args.ticketId}/screenshots/${args.attachmentId}`, nowMs, headers: {} });
+  if (name === 'list_inbox') return botApi.route(db, auth, { method: 'GET', path: '/inbox', query: args, nowMs, headers: {} });
+  if (name === 'ack_inbox') return botApi.route(db, auth, { method: 'POST', path: `/inbox/${args.eventId}/ack`, body: args, nowMs, headers: {} });
   throw Object.assign(new Error('Unknown tool'), { status: 404, code: 'UNKNOWN_TOOL' });
 }
 

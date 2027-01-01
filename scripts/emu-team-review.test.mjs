@@ -125,8 +125,8 @@ await step('review tools refuse tickets that are not submitted', async () => {
     headers: { 'x-team-lease': claimed.leaseId, 'x-team-attempt': String(claimed.attempt), 'x-team-fencing': claimed.fencingToken },
   });
   if (submitted.reviewerBotId !== 'bot_ad') throw new Error('reviewer assigned before submit finished');
-  const notice = (await db.doc(`botOutbox/${workspaceId}_${ticket.ticketId}_review_${submitted.reviewRound}`).get()).data();
-  if (!notice || notice.recipientBotId !== 'bot_ad' || notice.type !== 'review.requested') throw new Error('reviewer was not notified after submit');
+  const notice = (await db.doc(`botWorkspaces/${workspaceId}/botInbox/bot_ad/events/${workspaceId}_${ticket.ticketId}_review_${submitted.reviewRound}`).get()).data();
+  if (!notice || notice.botId !== 'bot_ad' || notice.type !== 'review.requested') throw new Error('reviewer was not notified after submit');
   await botApi.route(db, ad, {
     method: 'POST', path: `/tickets/${ticket.ticketId}/test-results`,
     body: { summary: 'needs another pass', passed: false }, headers: {},

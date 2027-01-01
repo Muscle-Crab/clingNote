@@ -459,8 +459,17 @@ async function claimInternal(db, opts) {
 async function wakeAssigned(db, opts, result) {
   try {
     const wake = require('./wake');
-    await wake.notifyAssignment(db, {
-      workspaceId: opts.workspaceId, botId: opts.botId, ticketId: result && result.ticketId, nowMs: opts.nowMs || Date.now(),
+    const inbox = require('./inbox');
+    const ticketId = result && result.ticketId;
+    const attempt = (result && result.attempt) || 1;
+    await inbox.enqueue(db, {
+      workspaceId: opts.workspaceId, botId: opts.botId,
+      eventId: `${opts.workspaceId}_${ticketId}_work_${attempt}`,
+      type: 'work.assigned', ticketId,
+      title: 'New work assigned',
+      body: 'A ticket was assigned to this bot',
+      payload: { attempt },
+      nowMs: opts.nowMs || Date.now(),
     });
   } catch (e) { /* wake stays best-effort so a down bot URL cannot undo a claim */ }
   return result;
@@ -694,7 +703,23 @@ async function expireLease(db, { workspaceId, botId, nowMs = Date.now() }) {
       workspaceId, botId, status, ticketSnap, pools, nowMs, reason: 'lease expired',
       markInterrupted: true, blockTicket: urgent || failures >= 2, notifyOwner: true, ws: wsSnap.data(),
     });
-    return { expired: true, ticketId: status.activeTicketId, blocked: urgent || failures >= 2 };
+    return { expired: true, ticketId: status.activeTicketId, blocked: urgent || failures >= 2, attempt: status.attempt || null };
+  }).then(async (result) => {
+    if (result && result.expired && result.ticketId) {
+      try {
+        const inbox = require('./inbox');
+        await inbox.enqueue(db, {
+          workspaceId, botId,
+          eventId: `${workspaceId}_${result.ticketId}_expired_${botId}`,
+          type: 'claim.expired', ticketId: result.ticketId,
+          title: 'Claim expired',
+          body: 'The lease on this ticket expired',
+          payload: { blocked: !!result.blocked },
+          nowMs,
+        });
+      } catch (e) { /* inbox stays best-effort after expiry */ }
+    }
+    return result;
   });
 }
 
