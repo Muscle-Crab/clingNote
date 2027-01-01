@@ -63,6 +63,18 @@ Pilot defaults: one bot named Crabby, repository `Muscle-Crab/clingNote` until D
 - Pilot repository default: `Muscle-Crab/clingNote` (easy to change; final repo still undecided)
 - Notifications: `digest-plus-urgent`
 
+## Must-do app lock
+
+The iPhone app reuses the existing FamilyControls, ManagedSettings, and DeviceActivity setup. The owner can turn on Must-do lock in Settings. Picked apps lock while a must-do personal task assigned to the owner is open, or from the morning time they set. Bot sessions never trigger this lock. Finishing the last must-do sends a silent unlock push plus a "Task done, tap to unlock" fallback. Unfinished must-dos stay locked overnight and move to the top of today. Emergency unlock is available after a short wait.
+
+Real iPhone checks:
+1. Turn on Must-do lock and pick apps with the existing Locked apps row.
+2. Create a must-do personal task assigned to yourself and confirm the picked apps lock.
+3. Start a bot ticket and confirm that alone does not lock apps.
+4. Mark the must-do done and confirm the silent push lifts the lock, or tap "Task done, tap to unlock".
+5. Leave a must-do unfinished overnight and confirm the lock remains and the task is at the top of today.
+6. Use emergency unlock after the short wait.
+
 ## Personal photo import
 
 A photo or screenshot of notes can be extracted into draft tasks when `OPENAI_API_KEY` or `GEMINI_API_KEY` is set. `TEAM_PHOTO_IMPORT=0` turns photo import off. Without a key, paste the notes as text. Dalton reviews the drafts; accepted items go to the backlog with no auto-scheduling. Gmail to-do import is a follow-up.
