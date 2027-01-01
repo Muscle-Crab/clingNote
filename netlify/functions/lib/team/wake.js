@@ -160,13 +160,19 @@ async function resolvePinnedWake(url) {
   return { url: parsed.toString(), hostname, address: addresses[0].address, family: addresses[0].family };
 }
 
+function pinnedLookup(address, family) {
+  return (_host, opts, callback) => {
+    // Node and undici call custom lookup with { all: true } and expect address records.
+    if (opts && opts.all) callback(null, [{ address, family }]);
+    else callback(null, address, family);
+  };
+}
+
 function pinnedDispatcher(hostname, address, family) {
   return new Agent({
     connect: {
       servername: hostname,
-      lookup(_host, _opts, callback) {
-        callback(null, address, family);
-      },
+      lookup: pinnedLookup(address, family),
     },
   });
 }
@@ -368,6 +374,6 @@ async function retryPending(db, nowMs = Date.now()) {
 
 module.exports = {
   RETRY_DELAYS_MS, MAX_WAKE_ATTEMPTS, WAKE_TIMEOUT_MS,
-  assertWakeUrl, isBlockedAddress, setLookup, signBody, claimLink, notifyAssignment, resolvePinnedWake,
+  assertWakeUrl, isBlockedAddress, setLookup, signBody, claimLink, notifyAssignment, resolvePinnedWake, pinnedLookup,
   setWakeUrl, testWake, retryPending,
 };

@@ -1,6 +1,7 @@
 // Run: node scripts/test-team-wake.js
 const assert = require('assert');
-const { signBody, assertWakeUrl, claimLink, setLookup, isBlockedAddress } = require('../netlify/functions/lib/team/wake');
+const { Agent } = require('undici');
+const { signBody, assertWakeUrl, claimLink, setLookup, isBlockedAddress, pinnedLookup } = require('../netlify/functions/lib/team/wake');
 
 const sig = signBody('secret', '{"ticketId":"t1"}', '123');
 assert.strictEqual(sig.length, 64);
@@ -42,6 +43,24 @@ assert.strictEqual(isBlockedAddress('64:ff9b::808:808'), false); // NAT64 of pub
   const pinned = await require('../netlify/functions/lib/team/wake').resolvePinnedWake('https://bots.example/wake');
   assert.strictEqual(pinned.address, '1.1.1.1');
   assert.strictEqual(pinned.hostname, 'bots.example');
+  await new Promise((resolve, reject) => {
+    pinnedLookup('1.1.1.1', 4)('bots.example', { all: true }, (err, records) => {
+      try {
+        assert.ifError(err);
+        assert.deepStrictEqual(records, [{ address: '1.1.1.1', family: 4 }]);
+        resolve();
+      } catch (e) { reject(e); }
+    });
+  });
+  const dispatcher = new Agent({
+    connect: { servername: 'example.com', lookup: pinnedLookup('1.1.1.1', 4) },
+  });
+  try {
+    const res = await fetch('https://example.com', { dispatcher, signal: AbortSignal.timeout(8000) });
+    assert.ok(res.status > 0);
+  } finally {
+    await dispatcher.close();
+  }
   console.log('team wake unit tests passed');
 })().catch((e) => {
   console.error(e);
