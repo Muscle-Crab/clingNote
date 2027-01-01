@@ -138,6 +138,19 @@ await step('review tools refuse tickets that are not submitted', async () => {
   if (changed.status !== 'ready') throw new Error('changes did not return the ticket');
   const reviewer = (await db.doc(`botWorkspaces/${workspaceId}/botStatus/bot_ad`).get()).data();
   if (reviewer.activeReviewTicketId || reviewer.state !== 'idle') throw new Error('reviewer stayed busy after requesting changes');
+  const reset = (await db.doc(`botWorkspaces/${workspaceId}/tickets/${ticket.ticketId}`).get()).data();
+  if (reset.reviewerBotId || reset.submittedByBotId || reset.status !== 'ready') {
+    throw new Error('requesting changes did not reset the reviewer');
+  }
+  try {
+    await botApi.route(db, ad, {
+      method: 'POST', path: `/tickets/${ticket.ticketId}/test-results`,
+      body: { summary: 'too soon', passed: true }, headers: {},
+    });
+    throw new Error('review after changes should wait for a new submit');
+  } catch (e) {
+    if (e.code !== 'NOT_SUBMITTED') throw e;
+  }
 });
 
 await step('merge waits for reviewer approval and owner approval stays optional', async () => {

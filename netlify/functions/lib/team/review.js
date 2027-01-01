@@ -150,7 +150,10 @@ async function requestReviewChanges(db, { workspaceId, botId, ticketId, reason, 
   const reviewCount = Math.max(0, ((ws.exists && ws.data().reviewCount) || 1) - 1);
   await db.doc(P.ticket(workspaceId, ticketId)).set({
     status: 'ready', changesRequested: true, preferredBotId: ticket.submittedByBotId || ticket.assigneeBotId || null,
-    assigneeBotId: null, updatedAt: new Date(nowMs),
+    assigneeBotId: null, reviewerBotId: null, submittedByBotId: null,
+    submissionHeadSha: null, testResults: null,
+    reviewApprovedRound: null, reviewApprovedSha: null, reviewApprovedBy: null,
+    updatedAt: new Date(nowMs),
   }, { merge: true });
   await db.doc(P.workspace(workspaceId)).set({ reviewCount, updatedAt: new Date(nowMs) }, { merge: true });
   await db.doc(P.botStatus(workspaceId, botId)).set({
