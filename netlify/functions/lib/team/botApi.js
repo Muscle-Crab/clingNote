@@ -123,7 +123,9 @@ async function getTicket(db, auth, ticketId) {
   const snap = await loadBotTicket(db, auth.workspaceId, ticketId, auth.botId);
   const handoffs = await db.collection(P.handoffs(auth.workspaceId, ticketId)).get();
   const childIds = await visibleBotChildIds(db, auth.workspaceId, auth.botId, snap.data().childIds);
-  return { ticket: { id: snap.id, ...snap.data(), childIds }, handoffs: handoffs.docs.map((d) => ({ id: d.id, ...d.data() })) };
+  const trust = require('./trust');
+  const ticket = await trust.decorateTicket(db, auth.workspaceId, { id: snap.id, ...snap.data(), childIds });
+  return { ticket, handoffs: handoffs.docs.map((d) => ({ id: d.id, ...d.data() })) };
 }
 
 async function claimNext(db, auth, { idempotencyKey, nowMs }) {
@@ -173,9 +175,11 @@ async function updateTicket(db, auth, { ticketId, leaseId, attempt, fencingToken
   const snap = await loadBotTicket(db, auth.workspaceId, ticketId, auth.botId);
   await claims.assertLease(db, { workspaceId: auth.workspaceId, botId: auth.botId, ticketId, leaseId, attempt, fencingToken, nowMs });
   const ref = db.doc(P.ticket(auth.workspaceId, ticketId));
-  const allowed = ['description', 'goal', 'acceptanceCriteria', 'outOfScope', 'stopIf', 'proofRequired'];
+  const blocked = ['description', 'goal', 'acceptanceCriteria', 'outOfScope', 'stopIf', 'proofRequired'];
+  if (blocked.some((k) => patch && Object.prototype.hasOwnProperty.call(patch, k))) {
+    throw err(403, 'REQUIREMENTS_READONLY', 'Owner requirements are read-only. Propose changes in a comment.');
+  }
   const next = { updatedAt: new Date(nowMs), version: (snap.data().version || 1) + 1 };
-  allowed.forEach((k) => { if (Object.prototype.hasOwnProperty.call(patch || {}, k)) next[k] = patch[k]; });
   if (patch && patch.status === 'done') throw err(403, 'REVIEW_REQUIRED', 'A different bot must approve review before Done');
   if (patch && patch.status === 'in_review') {
     throw err(409, 'SUBMIT_REQUIRED', 'Submit the finished ticket for review instead of setting in_review');
@@ -395,7 +399,9 @@ async function route(db, auth, { method, path, query, body, headers, nowMs = Dat
     const channelId = (query && query.channelId) || 'general';
     await messages.assertChannelAccess(db, auth.workspaceId, channelId, auth.botId);
     await messages.assertTicketChannelAccess(db, auth.workspaceId, channelId, query && query.ticketId, { type: 'bot', id: auth.botId });
-    return { channelId, messages: await messages.listMessages(db, { workspaceId: auth.workspaceId, channelId }) };
+    const trust = require('./trust');
+    const rows = await messages.listMessages(db, { workspaceId: auth.workspaceId, channelId });
+    return { channelId, messages: await trust.decorateMessages(db, auth.workspaceId, rows) };
   }
   if (method === 'POST' && p === '/messages') {
     requireScope(auth.scopes, 'messages:write');
@@ -420,7 +426,9 @@ async function route(db, auth, { method, path, query, body, headers, nowMs = Dat
     requireScope(auth.scopes, 'messages:read');
     await loadBotTicket(db, auth.workspaceId, comment[1], auth.botId);
     const channelId = messages.ticketChannel(comment[1]);
-    return { channelId, messages: await messages.listMessages(db, { workspaceId: auth.workspaceId, channelId }) };
+    const trust = require('./trust');
+    const rows = await messages.listMessages(db, { workspaceId: auth.workspaceId, channelId });
+    return { channelId, messages: await trust.decorateMessages(db, auth.workspaceId, rows) };
   }
   const help = /^\/tickets\/([^/]+)\/help$/.exec(p);
   if (method === 'POST' && help) {
