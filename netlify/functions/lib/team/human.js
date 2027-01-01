@@ -16,6 +16,7 @@ const taskLock = require('./taskLock');
 const jira = require('./jira');
 const attachments = require('./attachments');
 const { listActivity } = require('./activity');
+const { ownerHome } = require('./ownerHome');
 const { avatarFor, validShape, validColor } = require('./avatars');
 
 const err = (status, code, message) => Object.assign(new Error(message), { status, code });
@@ -505,6 +506,7 @@ async function setMemberRole(db, ctx) { return jira.setMemberRole(db, ctx); }
 async function reassignLive(db, ctx) { return jira.reassignLive(db, ctx); }
 async function rankTicket(db, ctx) { return jira.rankTicket(db, ctx); }
 async function ownerDashboard(db, ctx) { return jira.ownerDashboard(db, ctx); }
+async function ownerHomeView(db, ctx) { return ownerHome(db, ctx); }
 
 const ACTIONS = {
   session, bootstrap, setPilotRepo, board, createTicket, updateTicket, moveTicket, setBlocked,
@@ -512,7 +514,7 @@ const ACTIONS = {
   setBotPaused, stopBot, ticketDetail, linkPr, approvePrMerge, saveGithubToken,
   postMessage, listMessages, listPersonal, createPersonal, importPersonal, acceptPersonalImport,
   taskLockStatus, setTaskLock, completePersonal, emergencyUnlock, noteLockAppsChanged,
-  setMemberRole, reassignLive, rankTicket, ownerDashboard, getAttachment, setBotAvatar, listActivity,
+  setMemberRole, reassignLive, rankTicket, ownerDashboard, ownerHome: ownerHomeView, getAttachment, setBotAvatar, listActivity,
 };
 
 const IDENTITY_FIELDS = ['uid', 'email', 'name', 'emailVerified', 'email_verified', 'nowMs'];

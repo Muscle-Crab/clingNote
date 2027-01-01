@@ -24,6 +24,12 @@ assert.ok(view.includes('data-test="bot-avatar-shape"') && view.includes('data-t
 assert.ok(view.includes('data-test="ticket-activity"') && view.includes('listActivity'));
 assert.ok(view.includes('setInterval') && view.includes('visibilitychange'));
 assert.ok(view.includes('value="personal"') && view.includes('value="work"') && view.includes('Personal') && view.includes('Work'));
+const home = fs.readFileSync(new URL('../src/views/HomeView.vue', import.meta.url), 'utf8');
+const boss = fs.readFileSync(new URL('../src/components/team/TeamBossHome.vue', import.meta.url), 'utf8');
+assert.ok(home.includes('TeamBossHome') && home.includes('v-if="userId"'));
+assert.ok(boss.includes('data-test="team-boss-home"') && boss.includes('ownerHome') && boss.includes('role === \'owner\''));
+assert.ok(boss.includes('Reviews') && boss.includes('Screenshots') && boss.includes('PRs') && boss.includes('Activity'));
+assert.ok(router.includes('/__mock/team-boss'));
 assert.ok(fs.readFileSync(new URL('../src/components/team/BotAvatar.vue', import.meta.url), 'utf8').includes('snowflake'));
 assert.ok(fs.readFileSync(new URL('../src/utils/botAvatar.js', import.meta.url), 'utf8').includes("bot_nori: { avatarShape: 'circle', avatarColor: 'blue' }"));
 assert.ok(view.includes('data-test="team-board"'));

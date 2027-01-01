@@ -168,6 +168,7 @@ const routes = [
   ...(process.env.NODE_ENV === 'development' ? [
     { path: '/__mock/pals', component: () => import('../views/PalsMockView.vue'), meta: { bare: false } },
     { path: '/__mock/team', name: 'team-mock', component: () => import('../views/TeamView.vue'), meta: { bare: false } },
+    { path: '/__mock/team-boss', name: 'team-boss-mock', component: () => import('../views/TeamBossMockView.vue'), meta: { bare: false } },
   ] : []),
   {
     path: '/:pathMatch(.*)*',

@@ -217,6 +217,8 @@
       </section>
       <StartDayPrompt v-else-if="isViewingToday" :done="!!daySession.ended" :ended-at="daySession.endedAtText" @start="startDay"><template #checkin><CheckinRow :value="checkin" @pick="saveCheckin" /></template></StartDayPrompt>
 
+      <TeamBossHome v-if="userId" :uid="userId" />
+
       <TimeStatsBar v-if="isViewingToday" :stats="timeStats" :ended="!!daySession.ended" :suggest="suggestShutdown && !shutdownDismissed" @wrap-up="openShutdown" />
 
       <ScheduledList v-if="userId" :tasks="isViewingToday ? futureScheduled : futureScheduled.filter((e) => e.scheduledDate === viewTabDate)" :start-open="!isViewingToday && futureScheduled.some((e) => e.scheduledDate === viewTabDate)" :today-str="todayStr" :error="scheduledError" @edit="editScheduledEntry"
@@ -235,6 +237,7 @@
 <script setup>
 import { addSubtask, subtasksOf, toggleSubtask } from '@/utils/subtasks';
 import { parseAsk } from '@/utils/assistantFab';
+import TeamBossHome from '@/components/team/TeamBossHome.vue';
 import PlanDaySheet from '@/components/home/PlanDaySheet.vue';
 import DayTemplatesSheet from '@/components/home/DayTemplatesSheet.vue';
 import { useDayTemplates } from '@/composables/useDayTemplates';
