@@ -17,7 +17,7 @@ const handler = async (event, deps = {}) => {
       if (!m) throw Object.assign(new Error('Missing token'), { status: 401, code: 'UNAUTHENTICATED' });
       try {
         const decoded = await getAdmin().auth().verifyIdToken(m[1]);
-        return { uid: decoded.uid, email: decoded.email || null, name: decoded.name || null };
+        return { uid: decoded.uid, email: decoded.email || null, name: decoded.name || null, emailVerified: !!decoded.email_verified };
       } catch (e) {
         throw Object.assign(new Error('Invalid token'), { status: 401, code: 'UNAUTHENTICATED' });
       }

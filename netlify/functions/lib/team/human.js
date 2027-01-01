@@ -19,31 +19,26 @@ const id = () => crypto.randomBytes(8).toString('hex');
 const ownerEmails = () => String(process.env.TEAM_OWNER_EMAILS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
 const ownerUids = () => String(process.env.TEAM_OWNER_UIDS || '').split(',').map((s) => s.trim()).filter(Boolean);
 
-async function anyWorkspaceExists(db) {
-  const snap = await db.collection(P.COL.workspaces).limit(1).get();
-  return !snap.empty;
-}
-
-async function canBootstrap(db, { uid, email }) {
+async function canBootstrap(db, { uid, email, emailVerified }) {
+  if (!ownerUids().length && !ownerEmails().length) return false;
   if (ownerUids().includes(uid)) return true;
-  if (email && ownerEmails().includes(String(email).toLowerCase())) return true;
-  if (!ownerUids().length && !ownerEmails().length) return !(await anyWorkspaceExists(db));
+  if (emailVerified && email && ownerEmails().includes(String(email).toLowerCase())) return true;
   return false;
 }
 
-async function session(db, { uid, email, name }) {
+async function session(db, { uid, email, name, emailVerified }) {
   const workspaces = await listUserWorkspaces(db, uid);
   return {
     uid, email: email || null, name: name || null,
     workspaces,
-    canBootstrap: workspaces.length ? false : await canBootstrap(db, { uid, email }),
+    canBootstrap: workspaces.length ? false : await canBootstrap(db, { uid, email, emailVerified }),
   };
 }
 
-async function bootstrap(db, { uid, email, name, repository = null, nowMs = Date.now() }) {
+async function bootstrap(db, { uid, email, name, emailVerified, repository = null, nowMs = Date.now() }) {
   const existing = await listUserWorkspaces(db, uid);
   if (existing.length) return { workspaceId: existing[0].id, created: false };
-  if (!(await canBootstrap(db, { uid, email }))) throw err(403, 'BOOTSTRAP_DENIED', 'Team setup is limited to the owner');
+  if (!(await canBootstrap(db, { uid, email, emailVerified }))) throw err(403, 'BOOTSTRAP_DENIED', 'Team setup is limited to the owner');
   const workspaceId = `ws_${id()}`;
   const repo = pilotRepository(repository);
   await model.createWorkspace(db, { workspaceId, name: 'Team', ownerUid: uid, ownerName: name || 'Owner', nowMs, repository: repo });
@@ -298,10 +293,25 @@ const ACTIONS = {
   postMessage, listMessages, listPersonal, createPersonal, importPersonal, acceptPersonalImport,
 };
 
+const IDENTITY_FIELDS = ['uid', 'email', 'name', 'emailVerified', 'email_verified', 'nowMs'];
+
+function stripIdentity(body) {
+  const safe = { ...(body || {}) };
+  IDENTITY_FIELDS.forEach((key) => { delete safe[key]; });
+  return safe;
+}
+
 async function dispatch(db, authUser, body, nowMs = Date.now()) {
   const action = body && body.action;
   if (!ACTIONS[action]) throw err(400, 'BAD_ACTION', 'Unknown action');
-  const ctx = { uid: authUser.uid, email: authUser.email, name: authUser.name, nowMs, ...body };
+  const ctx = {
+    ...stripIdentity(body),
+    uid: authUser.uid,
+    email: authUser.email,
+    name: authUser.name,
+    emailVerified: !!authUser.emailVerified,
+    nowMs,
+  };
   if (action !== 'session' && action !== 'bootstrap' && !ctx.workspaceId) throw err(400, 'BAD_REQUEST', 'workspaceId required');
   return ACTIONS[action](db, ctx);
 }

@@ -7,6 +7,10 @@ process.env.TEAM_OWNER_UIDS = 'ZZMSGOwner';
 
 const { getAdmin } = require('../netlify/functions/lib/firebaseAdmin.js');
 const { dispatch } = require('../netlify/functions/lib/team/human.js');
+const model = require('../netlify/functions/lib/team/model.js');
+async function modelAddMember(db, workspaceId) {
+  await model.addHumanMember(db, { workspaceId, uid: 'ZZMSGOther', displayName: 'Other', role: 'member' });
+}
 const botApi = require('../netlify/functions/lib/team/botApi.js');
 
 const db = getAdmin().firestore();
@@ -39,6 +43,30 @@ await step('ticket channel and DM stay separate from #general', async () => {
   const general = await dispatch(db, owner, { action: 'listMessages', workspaceId, channelId: 'general' });
   if (ticketChat.messages.length !== 1 || dm.messages.length !== 1) throw new Error('channel isolation failed');
   if (general.messages.some((m) => m.text === 'Private ping')) throw new Error('DM leaked into general');
+});
+
+await step('a member or bot cannot read or post to someone else\'s DM', async () => {
+  await modelAddMember(db, workspaceId);
+  const stranger = { uid: 'ZZMSGOther', email: 'other@example.test', name: 'Other' };
+  const dmChannel = ['ZZMSGOwner', 'bot_crabby'].sort().join('_').replace(/^/, 'dm_');
+  try {
+    await dispatch(db, stranger, { action: 'listMessages', workspaceId, channelId: dmChannel });
+    throw new Error('expected DM_FORBIDDEN');
+  } catch (e) {
+    if (e.code !== 'DM_FORBIDDEN') throw e;
+  }
+  try {
+    await dispatch(db, stranger, { action: 'postMessage', workspaceId, channelId: dmChannel, text: 'spy' });
+    throw new Error('expected DM_FORBIDDEN');
+  } catch (e) {
+    if (e.code !== 'DM_FORBIDDEN') throw e;
+  }
+  try {
+    await botApi.route(db, auth, { method: 'GET', path: '/messages', query: { channelId: 'dm_ZZMSGOther_someone' }, headers: {} });
+    throw new Error('expected DM_FORBIDDEN');
+  } catch (e) {
+    if (e.code !== 'DM_FORBIDDEN') throw e;
+  }
 });
 
 for (const r of results) console.log(r.join(' | '));

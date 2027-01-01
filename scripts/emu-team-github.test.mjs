@@ -4,6 +4,7 @@ const require = createRequire(import.meta.url);
 process.env.GCLOUD_PROJECT = process.env.GCLOUD_PROJECT || 'demo-clingnote-team-gh';
 process.env.FIRESTORE_EMULATOR_HOST = process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080';
 process.env.TEAM_OWNER_UIDS = 'ZZGHOwner';
+process.env.TEAM_GITHUB_TOKEN_KEY = 'test-team-github-token-key';
 delete process.env.TEAM_ALLOW_MERGE;
 
 const { getAdmin } = require('../netlify/functions/lib/firebaseAdmin.js');
@@ -29,10 +30,36 @@ await step('ticket links to a real PR URL and stores review status', async () =>
   if (!linked.url.includes('/pull/13')) throw new Error('missing PR url');
   const synced = await github.syncPullRequest(db, {
     workspaceId, prId: linked.prId,
-    snapshot: { state: 'open', reviewStatus: 'approved', files: ['firestore.rules'], additions: 10, deletions: 1 },
+    snapshot: { state: 'open', reviewStatus: 'approved', merged: true, files: ['firestore.rules'], additions: 10, deletions: 1 },
   });
   if (!synced.risky) throw new Error('rules change should be risky');
+  if (synced.merged) throw new Error('client merged flag must not be trusted');
+  const ticketAfter = (await db.doc(`botWorkspaces/${workspaceId}/tickets/${ticket.ticketId}`).get()).data();
+  if (ticketAfter.status === 'done') throw new Error('sync must not mark the ticket done');
   globalThis.__pr = linked.prId;
+});
+
+await step('javascript PR urls and missing tickets are rejected', async () => {
+  try {
+    await dispatch(db, owner, {
+      action: 'linkPr', workspaceId, ticketId: ticket.ticketId,
+      pr: { repo: 'Muscle-Crab/clingNote', number: 14, url: 'javascript:alert(1)' },
+    });
+    throw new Error('expected BAD_PR_URL');
+  } catch (e) {
+    if (e.code !== 'BAD_PR_URL') throw e;
+  }
+  try {
+    await dispatch(db, owner, {
+      action: 'linkPr', workspaceId, ticketId: 'missing-ticket',
+      pr: { repo: 'Muscle-Crab/clingNote', number: 15 },
+    });
+    throw new Error('expected NOT_FOUND');
+  } catch (e) {
+    if (e.code !== 'NOT_FOUND') throw e;
+  }
+  const orphan = await db.doc(`botWorkspaces/${workspaceId}/prs/Muscle-Crab_clingNote#15`).get();
+  if (orphan.exists) throw new Error('missing ticket created a PR record');
 });
 
 await step('risky merge stays blocked until Dalton OKs it, and merge is never executed here', async () => {
@@ -53,7 +80,23 @@ await step('GitHub token is stored server-side and not returned', async () => {
   });
   if (saved.token) throw new Error('token leaked');
   const stored = (await db.doc('botGithubTokens/bot_crabby').get()).data();
-  if (!stored || stored.token !== 'ghp_test_token_value') throw new Error('token not stored');
+  if (!stored || stored.token) throw new Error('plaintext token stored');
+  if (!stored.ciphertext || !stored.iv || !stored.tag) throw new Error('encrypted token missing');
+  if (github.decryptToken(stored) !== 'ghp_test_token_value') throw new Error('token did not decrypt');
+});
+
+await step('prs:read cannot sync a pull request', async () => {
+  const botApi = require('../netlify/functions/lib/team/botApi.js');
+  const issued = await dispatch(db, owner, { action: 'issueKey', workspaceId, botId: 'bot_crabby' });
+  await db.doc(`botWorkspaces/${workspaceId}/members/bot_crabby`).set({ scopesCeiling: ['workspace:read', 'tickets:read', 'prs:read'] }, { merge: true });
+  const readAuth = await botApi.authenticate(db, issued.token);
+  try {
+    await botApi.route(db, readAuth, { method: 'POST', path: '/prs/sync', body: { prId: globalThis.__pr, snapshot: { merged: true } }, headers: {} });
+    throw new Error('expected SCOPE_DENIED');
+  } catch (e) {
+    if (e.code !== 'SCOPE_DENIED') throw e;
+  }
+  await db.doc(`botWorkspaces/${workspaceId}/members/bot_crabby`).set({ scopesCeiling: [] }, { merge: true });
 });
 
 for (const r of results) console.log(r.join(' | '));

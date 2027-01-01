@@ -84,7 +84,7 @@
         <p class="tm-muted">Out of scope: {{ selected.outOfScope || '—' }}</p>
         <p class="tm-muted">Stop if: {{ selected.stopIf || '—' }}</p>
         <p class="tm-muted">Repo: {{ selected.repo || '—' }} · {{ botName(selected.assigneeBotId) || 'Unassigned' }}</p>
-        <p v-if="selectedPr" class="tm-muted" data-test="ticket-pr">PR: <a :href="selectedPr.url" target="_blank" rel="noopener">{{ selectedPr.repo }}#{{ selectedPr.number }}</a> · {{ selectedPr.reviewStatus }}<span v-if="selectedPr.risky"> · risky</span></p>
+        <p v-if="selectedPr && prHref(selectedPr)" class="tm-muted" data-test="ticket-pr">PR: <a :href="prHref(selectedPr)" target="_blank" rel="noopener noreferrer">{{ selectedPr.repo }}#{{ selectedPr.number }}</a> · {{ selectedPr.reviewStatus }}<span v-if="selectedPr.risky"> · risky</span></p>
         <button v-if="selectedPr && selectedPr.risky && !selectedPr.mergeApprovedBy" type="button" class="tm-mini" data-test="pr-merge-ok" :disabled="busy || demo" @click="approveMerge">OK risky merge</button>
         <div class="tm-row">
           <button type="button" class="tm-mini" data-test="ticket-ready" :disabled="busy || demo" @click="move('ready')">Ready</button>
@@ -142,7 +142,7 @@ import { TEAM_DEMO } from '@/utils/teamDemo';
 import { upload } from '@/services/fileStorage';
 
 const route = useRoute();
-const demo = computed(() => route.query.demo === '1' || route.path === '/__mock/team');
+const demo = computed(() => process.env.NODE_ENV === 'development' && route.path === '/__mock/team');
 const busy = ref(false);
 const error = ref('');
 const workspaceId = ref('');
@@ -178,6 +178,13 @@ const botRows = computed(() => (board.value.members || []).filter((m) => m.type 
   const stateLabel = st.paused ? 'Paused' : (st.state || 'idle');
   return { id: m.id, name: m.verifiedName || m.displayName, icon: m.icon || '🤖', stateLabel };
 }));
+const prHref = (pr) => {
+  const repo = pr && pr.repo;
+  const n = Number(pr && pr.number);
+  if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo) || !Number.isInteger(n) || n < 1) return '';
+  const expected = `https://github.com/${repo}/pull/${n}`;
+  return pr.url === expected ? expected : '';
+};
 const botName = (id) => {
   const m = (board.value.members || []).find((x) => x.id === id);
   return m ? (m.verifiedName || m.displayName) : '';

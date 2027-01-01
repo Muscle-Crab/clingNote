@@ -1,4 +1,5 @@
-// Link Team tickets to real GitHub PRs. Tokens stay server-only and are never returned.
+// Link Team tickets to real GitHub PRs. Tokens stay server-only, encrypted, and are never returned.
+const crypto = require('crypto');
 const P = require('./paths');
 const { DEFAULTS } = require('./defaults');
 const { writeAudit } = require('./audit');
@@ -28,6 +29,46 @@ function classifyRisk({ files = [], additions = 0, deletions = 0, policy = DEFAU
   return { risky: reasons.length > 0, reasons };
 }
 
+function tokenKey() {
+  const raw = process.env.TEAM_GITHUB_TOKEN_KEY;
+  if (!raw) throw err(500, 'TOKEN_KEY_MISSING', 'TEAM_GITHUB_TOKEN_KEY is not set');
+  return crypto.createHash('sha256').update(String(raw)).digest();
+}
+
+function encryptToken(plain) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', tokenKey(), iv);
+  const ciphertext = Buffer.concat([cipher.update(String(plain), 'utf8'), cipher.final()]);
+  return { alg: 'aes-256-gcm', iv: iv.toString('base64'), tag: cipher.getAuthTag().toString('base64'), ciphertext: ciphertext.toString('base64') };
+}
+
+function decryptToken(record) {
+  if (!record || !record.ciphertext || record.token) throw err(500, 'TOKEN_UNREADABLE', 'Stored GitHub token is not encrypted');
+  const decipher = crypto.createDecipheriv('aes-256-gcm', tokenKey(), Buffer.from(record.iv, 'base64'));
+  decipher.setAuthTag(Buffer.from(record.tag, 'base64'));
+  return Buffer.concat([decipher.update(Buffer.from(record.ciphertext, 'base64')), decipher.final()]).toString('utf8');
+}
+
+function canonicalPrUrl(repo, number) {
+  if (!/^[\w.-]+\/[\w.-]+$/.test(String(repo || ''))) throw err(400, 'BAD_PR', 'repo must look like owner/name');
+  const n = Number(number);
+  if (!Number.isInteger(n) || n < 1) throw err(400, 'BAD_PR', 'PR number required');
+  return `https://github.com/${repo}/pull/${n}`;
+}
+
+function safeGithubPrUrl(url, repo, number) {
+  const expected = canonicalPrUrl(repo, number);
+  if (url && String(url) !== expected) throw err(400, 'BAD_PR_URL', 'PR url must be the GitHub pull URL');
+  return expected;
+}
+
+async function allowedRepo(db, workspaceId, repo) {
+  const ws = await db.doc(P.workspace(workspaceId)).get();
+  const pilot = ws.exists && ws.data().pilot && ws.data().pilot.repository;
+  if (pilot && repo !== pilot) throw err(403, 'REPO_DENIED', 'PR repo is not the workspace pilot repo');
+  return repo;
+}
+
 async function saveBotGithubToken(db, { workspaceId, uid, botId, token, repos, nowMs = Date.now() }) {
   const member = await loadHuman(db, workspaceId, uid);
   requireAdmin(member);
@@ -36,7 +77,7 @@ async function saveBotGithubToken(db, { workspaceId, uid, botId, token, repos, n
   if (!bot.exists || bot.data().type !== 'bot') throw err(404, 'BOT_NOT_FOUND', 'Bot not found');
   const allowed = Array.isArray(repos) && repos.length ? repos : (bot.data().githubRepos || []);
   await db.doc(P.githubToken(botId)).set({
-    workspaceId, botId, token: String(token), repos: allowed, updatedAt: new Date(nowMs), updatedBy: uid,
+    workspaceId, botId, ...encryptToken(token), repos: allowed, updatedAt: new Date(nowMs), updatedBy: uid,
   });
   await db.doc(P.member(workspaceId, botId)).set({ githubRepos: allowed, githubTokenSet: true }, { merge: true });
   await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: member.displayName, action: 'bot.github_token', detail: { botId, repos: allowed }, nowMs });
@@ -44,11 +85,15 @@ async function saveBotGithubToken(db, { workspaceId, uid, botId, token, repos, n
 }
 
 async function linkPullRequest(db, { workspaceId, actor, ticketId, pr, nowMs = Date.now() }) {
-  const prId = `${pr.repo.replace('/', '_')}#${pr.number}`;
+  const ticketSnap = await db.doc(P.ticket(workspaceId, ticketId)).get();
+  if (!ticketSnap.exists) throw err(404, 'NOT_FOUND', 'Ticket not found');
+  await allowedRepo(db, workspaceId, pr.repo);
+  const url = safeGithubPrUrl(pr.url, pr.repo, pr.number);
+  const prId = `${String(pr.repo).replace('/', '_')}#${pr.number}`;
   const record = {
-    ticketId, repo: pr.repo, number: Number(pr.number), url: pr.url || `https://github.com/${pr.repo}/pull/${pr.number}`,
+    ticketId, repo: pr.repo, number: Number(pr.number), url,
     title: pr.title || '', state: pr.state || 'open', reviewStatus: pr.reviewStatus || 'pending',
-    merged: !!pr.merged, risky: !!pr.risky, riskReasons: pr.riskReasons || [],
+    merged: false, risky: !!pr.risky, riskReasons: pr.riskReasons || [],
     mergeApprovedBy: null, updatedAt: new Date(nowMs), createdAt: new Date(nowMs),
   };
   await db.doc(P.pr(workspaceId, prId)).set(record, { merge: true });
@@ -60,24 +105,40 @@ async function linkPullRequest(db, { workspaceId, actor, ticketId, pr, nowMs = D
   return { prId, ...record };
 }
 
-async function syncPullRequest(db, { workspaceId, prId, snapshot, nowMs = Date.now() }) {
+async function fetchGithubPr(repo, number, token, fetchImpl = fetch) {
+  const r = await fetchImpl(`https://api.github.com/repos/${repo}/pulls/${number}`, {
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'clingnote-team' },
+  });
+  if (!r.ok) throw err(502, 'GITHUB_PR_LOOKUP', 'Could not verify pull request on GitHub');
+  return r.json();
+}
+
+async function syncPullRequest(db, { workspaceId, prId, snapshot, botId = null, fetchImpl = fetch, nowMs = Date.now() }) {
   const ref = db.doc(P.pr(workspaceId, prId));
   const snap = await ref.get();
   if (!snap.exists) throw err(404, 'NOT_FOUND', 'PR link not found');
-  const risk = classifyRisk(snapshot || {});
+  const current = snap.data();
+  let verified = null;
+  if (botId) {
+    const tokSnap = await db.doc(P.githubToken(botId)).get();
+    if (tokSnap.exists) {
+      verified = await fetchGithubPr(current.repo, current.number, decryptToken(tokSnap.data()), fetchImpl);
+    }
+  }
+  const source = verified || {};
+  const risk = classifyRisk(verified ? {
+    files: snapshot && snapshot.files, additions: verified.additions, deletions: verified.deletions,
+  } : (snapshot || {}));
   const next = {
-    state: snapshot.state || snap.data().state,
-    reviewStatus: snapshot.reviewStatus || snap.data().reviewStatus,
-    merged: !!snapshot.merged,
+    state: source.state || (snapshot && snapshot.state) || current.state,
+    reviewStatus: (snapshot && snapshot.reviewStatus) || current.reviewStatus,
+    merged: verified ? !!verified.merged : !!current.merged,
     risky: risk.risky,
     riskReasons: risk.reasons,
     updatedAt: new Date(nowMs),
   };
   await ref.set(next, { merge: true });
-  if (next.merged && snap.data().ticketId) {
-    await db.doc(P.ticket(workspaceId, snap.data().ticketId)).set({ status: 'done', updatedAt: new Date(nowMs) }, { merge: true });
-  }
-  return { prId, ...snap.data(), ...next };
+  return { prId, ...current, ...next };
 }
 
 async function approveMerge(db, { workspaceId, uid, name, prId, nowMs = Date.now() }) {
@@ -112,4 +173,7 @@ async function requestMerge(db, { workspaceId, prId }) {
   throw err(403, 'MERGE_DISABLED', 'This run never merges pull requests');
 }
 
-module.exports = { classifyRisk, saveBotGithubToken, linkPullRequest, syncPullRequest, approveMerge, canMerge, requestMerge };
+module.exports = {
+  classifyRisk, saveBotGithubToken, linkPullRequest, syncPullRequest, approveMerge, canMerge, requestMerge,
+  canonicalPrUrl, safeGithubPrUrl, encryptToken, decryptToken,
+};
