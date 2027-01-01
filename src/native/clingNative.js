@@ -11,15 +11,14 @@ export const lockAvailable = () => avail('ClingLock');
 export const clingLock = {
   requestAuthorization: safe('ClingLock', Lock, (p) => p.requestAuthorization(), { status: 'unsupported' }),
   status: safe('ClingLock', Lock, (p) => p.status(), { authorization: 'unsupported', locked: false, selectionCount: 0 }),
-  // { session: true }: seeded with the last-used selection. A saved selection clears any pending must-do emergency start.
+  // { session: true }: seeded with the last-used selection. The server selection version is bumped before the native save.
   pickApps: async (o) => {
-    const pick = safe('ClingLock', Lock, (p, opts) => p.pickApps(opts || {}), { saved: false });
-    const result = await pick(o);
-    if (result && result.saved) {
-      const { clearEmergencyAfterAppPick } = await import('@/utils/mustDoLock');
-      await clearEmergencyAfterAppPick();
+    if (avail('ClingLock')) {
+      const { bumpLockSelectionBeforeSave } = await import('@/utils/mustDoLock');
+      await bumpLockSelectionBeforeSave();
     }
-    return result;
+    const pick = safe('ClingLock', Lock, (p, opts) => p.pickApps(opts || {}), { saved: false });
+    return pick(o);
   },
   // Not wrapped in safe(): a schedule failure must reach the caller. Resolves { locked, monitor: 'ok' | 'failed: ...' }.
   startLock: async (untilMs, label = '', opts = {}) => {
@@ -47,7 +46,14 @@ export const clingLock = {
   cancelScheduledLock: safe('ClingLock', Lock, (p, a) => p.cancelScheduledLock({ key: String((a && a.key) || '') }), { cancelled: false }),
   // per-app locks by user-confirmed label (src/utils/appLockNames.js resolves spoken names to these labels)
   labeledApps: safe('ClingLock', Lock, (p) => p.labeledApps(), { apps: [] }),
-  pickNamedApps: safe('ClingLock', Lock, (p, opts = []) => { const o = Array.isArray(opts) ? { suggest: opts } : (opts || {}); return p.pickNamedApps({ suggest: o.suggest || [], selection: !!o.selection }); }, { saved: false, apps: [] }),
+  pickNamedApps: async (opts = []) => {
+    if (avail('ClingLock')) {
+      const { bumpLockSelectionBeforeSave } = await import('@/utils/mustDoLock');
+      await bumpLockSelectionBeforeSave();
+    }
+    const pick = safe('ClingLock', Lock, (p, o = []) => { const x = Array.isArray(o) ? { suggest: o } : (o || {}); return p.pickNamedApps({ suggest: x.suggest || [], selection: !!x.selection }); }, { saved: false, apps: [] });
+    return pick(opts);
+  },
   lockApps: safe('ClingLock', Lock, (p, labels, untilMs = 0) => p.lockApps({ labels, untilMs }), { locked: [] }),
   unlockApps: safe('ClingLock', Lock, (p, labels = []) => p.unlockApps({ labels }), { unlocked: [] }),
   // per-task app unlock (src/utils/taskAppUnlock.js): pick apps a task needs; allow them while its timer runs; end re-locks

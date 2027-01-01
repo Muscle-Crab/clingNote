@@ -125,6 +125,40 @@ await step('finishing every must-do clears a pending emergency start', async () 
   }
 });
 
+await step('an emergency start is invalid after a selection or lock-state version bump', async () => {
+  const { emergencyUnlock } = require('../netlify/functions/lib/team/taskLock.js');
+  await db.doc(`botTaskLocks/${owner.uid}`).set({
+    uid: owner.uid, emergencyUntil: null, emergencyRequestedAt: null,
+    selectionVersion: 1, lockStateVersion: 1,
+  }, { merge: true });
+  await dispatch(db, owner, { action: 'createPersonal', workspaceId, fields: { title: 'Version gate', assignee: 'me', mustDo: true } });
+  const started = Date.now();
+  try {
+    await emergencyUnlock(db, { workspaceId, uid: owner.uid, nowMs: started });
+    throw new Error('emergency start was not recorded');
+  } catch (e) {
+    if (e.code !== 'WAIT_REQUIRED') throw e;
+  }
+  const stamped = (await db.doc(`botTaskLocks/${owner.uid}`).get()).data() || {};
+  if (stamped.emergencySelectionVersion == null || stamped.emergencyLockStateVersion == null) {
+    throw new Error('emergency start did not record lock versions');
+  }
+  await db.doc(`botTaskLocks/${owner.uid}`).set({
+    selectionVersion: (Number(stamped.selectionVersion) || 0) + 1,
+    emergencyRequestedAt: stamped.emergencyRequestedAt,
+    emergencySelectionVersion: stamped.emergencySelectionVersion,
+    emergencyLockStateVersion: stamped.emergencyLockStateVersion,
+  }, { merge: true });
+  try {
+    await emergencyUnlock(db, { workspaceId, uid: owner.uid, nowMs: started + 30000 });
+    throw new Error('stale selection version unlocked');
+  } catch (e) {
+    if (e.code !== 'WAIT_REQUIRED') throw e;
+  }
+  const after = (await db.doc(`botTaskLocks/${owner.uid}`).get()).data() || {};
+  if (after.emergencyUntil && after.emergencyUntil > started + 30000) throw new Error('stale start lifted the lock');
+});
+
 await step('a viewer cannot complete an assigned personal ticket', async () => {
   const model = require('../netlify/functions/lib/team/model.js');
   await model.addHumanMember(db, { workspaceId, uid: 'ZZLOCKViewer', displayName: 'Viewer', role: 'viewer' });
