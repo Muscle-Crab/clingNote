@@ -1,7 +1,7 @@
 // Task-gated app lock. Only the owner's unfinished must-do personal tasks lock apps.
 // Bot sessions never trigger this lock.
 const P = require('./paths');
-const { loadHuman, canAccessTicket, isPersonalTicket } = require('./access');
+const { loadHuman, requireWrite, canAccessTicket, isPersonalTicket } = require('./access');
 const { digestDateFor, localHourFor } = require('./outbox');
 const { writeAudit } = require('./audit');
 
@@ -79,6 +79,7 @@ async function setTaskLock(db, { workspaceId, uid, name, enabled, morningTime, n
 
 async function completePersonal(db, { workspaceId, uid, name, ticketId, nowMs = Date.now() }) {
   const member = await loadHuman(db, workspaceId, uid);
+  requireWrite(member);
   const snap = await db.doc(P.ticket(workspaceId, ticketId)).get();
   if (!snap.exists) throw err(404, 'NOT_FOUND', 'Ticket not found');
   const ticket = snap.data();
@@ -99,13 +100,22 @@ async function completePersonal(db, { workspaceId, uid, name, ticketId, nowMs = 
   return { ok: true, ...status };
 }
 
-async function emergencyUnlock(db, { workspaceId, uid, waitedSec = 0, nowMs = Date.now() }) {
+async function emergencyUnlock(db, { workspaceId, uid, nowMs = Date.now() }) {
   await loadHuman(db, workspaceId, uid);
   const ws = await db.doc(P.workspace(workspaceId)).get();
   const settings = lockSettings(ws.exists ? ws.data() : {});
-  if (Number(waitedSec) < settings.emergencyWaitSec) throw err(409, 'WAIT_REQUIRED', 'Wait before emergency unlock');
+  const ref = db.doc(`botTaskLocks/${uid}`);
+  const stateSnap = await ref.get();
+  const started = stateSnap.exists ? Number(stateSnap.data().emergencyRequestedAt) || 0 : 0;
+  if (!started) {
+    await ref.set({ uid, workspaceId, emergencyRequestedAt: nowMs, updatedAt: new Date(nowMs) }, { merge: true });
+    throw err(409, 'WAIT_REQUIRED', 'Wait before emergency unlock');
+  }
+  if (nowMs - started < settings.emergencyWaitSec * 1000) {
+    throw err(409, 'WAIT_REQUIRED', 'Wait before emergency unlock');
+  }
   const until = nowMs + 12 * 3600 * 1000;
-  await db.doc(`botTaskLocks/${uid}`).set({ uid, workspaceId, emergencyUntil: until, updatedAt: new Date(nowMs) }, { merge: true });
+  await ref.set({ uid, workspaceId, emergencyUntil: until, emergencyRequestedAt: null, updatedAt: new Date(nowMs) }, { merge: true });
   return { ok: true, locked: false, emergencyUntil: until };
 }
 

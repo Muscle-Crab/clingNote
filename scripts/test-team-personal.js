@@ -28,5 +28,14 @@ assert.deepStrictEqual(parseExtractedJson('[{"title":"Buy milk"},{"title":"Call 
     fetchImpl: async () => ({ ok: true, json: async () => ({ choices: [{ message: { content: '[{"title":"Renew passport"}]' } }] }) }),
   });
   assert.deepStrictEqual(extracted.map((t) => t.title), ['Renew passport']);
+  try {
+    await extractTasksFromImage({
+      imageBase64: 'abc', mimeType: 'image/svg+xml', env: { OPENAI_API_KEY: 'sk-test' },
+      fetchImpl: async () => { throw new Error('unsupported photo type must not be sent'); },
+    });
+    throw new Error('unsupported photo type should be rejected');
+  } catch (e) {
+    assert.strictEqual(e.code, 'BAD_REQUEST');
+  }
   console.log('team personal + notify flag tests passed');
 })().catch((e) => { console.error(e); process.exit(1); });
