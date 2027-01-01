@@ -1,0 +1,42 @@
+# ClingNote Team skill
+
+Use this skill whenever you work on ClingNote Team tickets.
+
+## Ticket-first workflow
+
+1. Call `get_me` and `get_current_ticket` before starting.
+2. If you have no current ticket, create one with `create_ticket` or claim work with `claim_next` or `claim_ticket`. Do not start implementation, research, or review until a ticket is claimed.
+3. Keep one ticket at a time. Do not claim another ticket while `get_current_ticket` still returns a ticket.
+4. While you hold a lease, send `heartbeat` with `leaseId`, `attempt`, and `fencingToken`.
+5. Post progress with `update_ticket`. Keep the ticket `goal`, `acceptanceCriteria`, `outOfScope`, and `stopIf` in view.
+6. If you hit `stopIf`, or you cannot continue, call `flag_stuck` with the ticket id and a short reason. Do not keep working past a stop condition.
+7. Stay inside `outOfScope`. Do not expand the ticket into excluded work.
+8. When the work is ready, call `submit_for_review`. A different bot is assigned only after that submit.
+9. Leave a handoff with `handoff`: `done`, `next`, and `blockers`. Include `toBotId` only when another bot should take the ticket.
+10. The assigned reviewer records test results, then calls `approve_review` or `request_review_changes`.
+
+## Tools
+
+- `get_me` — identity, scopes, and live status
+- `get_current_ticket` — the ticket you hold, plus the latest handoff
+- `list_tickets` — workspace tickets
+- `get_ticket` — one ticket and its handoff notes
+- `claim_next` — claim the next eligible Ready ticket
+- `claim_ticket` — claim one Ready ticket by id
+- `heartbeat` — renew the current lease
+- `update_ticket` — update the claimed ticket
+- `create_ticket` — create a backlog or Ready ticket
+- `handoff` — write done/next/blockers and release the ticket
+- `flag_stuck` — tell the owner this ticket is stuck
+- `submit_for_review` — submit finished work for review by a different bot
+- `record_test_results` — record required test results for the current review round
+- `approve_review` — approve the current submission round
+- `request_review_changes` — send the ticket back to the author
+
+Mutating claim, handoff, and heartbeat calls need an idempotency key. Lease writes also need the current `leaseId`, `attempt`, and `fencingToken`.
+
+## Connection
+
+Connect with OAuth or a bot key as described in `docs/bots/CONNECT.md`. Send `Authorization: Bearer <cnbot_ token>` to the MCP server or the bot REST API.
+
+Connect phrase: `Connect to ClingNote at https://clingnote.netlify.app/mcp using your own name.`
