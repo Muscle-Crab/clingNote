@@ -24,6 +24,7 @@ assert.strictEqual(isBlockedAddress('100::1'), true); // 100::/64
 assert.strictEqual(isBlockedAddress('0:0:0:0:0:ffff:7f00:1'), true); // expanded mapped loopback
 assert.strictEqual(isBlockedAddress('240.0.0.1'), true); // 240.0.0.0/4
 assert.strictEqual(isBlockedAddress('64:ff9b::808:808'), false); // NAT64 of public 8.8.8.8
+assert.strictEqual(isBlockedAddress('64:ff9b:1::1'), true); // 64:ff9b:1::/48
 
 (async () => {
   setLookup(async () => [{ address: '1.1.1.1', family: 4 }]);
@@ -52,14 +53,33 @@ assert.strictEqual(isBlockedAddress('64:ff9b::808:808'), false); // NAT64 of pub
       } catch (e) { reject(e); }
     });
   });
+  await new Promise((resolve, reject) => {
+    pinnedLookup('1.1.1.1', 4)('bots.example', (err, address, family) => {
+      try {
+        assert.ifError(err);
+        assert.strictEqual(address, '1.1.1.1');
+        assert.strictEqual(family, 4);
+        resolve();
+      } catch (e) { reject(e); }
+    });
+  });
+  const http = require('http');
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/plain' });
+    res.end(String(req.headers.host || ''));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
   const dispatcher = new Agent({
-    connect: { servername: 'example.com', lookup: pinnedLookup('1.1.1.1', 4) },
+    connect: { lookup: pinnedLookup('127.0.0.1', 4) },
   });
   try {
-    const res = await fetch('https://example.com', { dispatcher, signal: AbortSignal.timeout(8000) });
-    assert.ok(res.status > 0);
+    const res = await fetch(`http://wake.test:${port}/ping`, { dispatcher, signal: AbortSignal.timeout(8000) });
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(await res.text(), `wake.test:${port}`);
   } finally {
     await dispatcher.close();
+    await new Promise((resolve) => server.close(resolve));
   }
   console.log('team wake unit tests passed');
 })().catch((e) => {
