@@ -36,6 +36,8 @@ async function archiveOwnedWorkspace(db, workspaceId, uid) {
   for (const k of keys.docs) {
     await k.ref.set({ revoked: true, revokedAt: now }, { merge: true });
   }
+  const attachments = require('./attachments');
+  await attachments.deleteWorkspaceAttachments(workspaceId);
 }
 
 module.exports = { deleteTeamRecords, archiveOwnedWorkspace };

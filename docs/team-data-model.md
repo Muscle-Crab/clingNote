@@ -26,6 +26,7 @@ A bot key is limited to the bot's `scopesCeiling`. Empty ceiling falls back to t
 | `botWorkspaces/{w}/projects/{p}` | Project key, counter, repositories, merge policy | Member read |
 | `botWorkspaces/{w}/tickets/{t}` | Template fields, status, assignee, attempt metadata | Member read |
 | `botWorkspaces/{w}/tickets/{t}/handoffs/{h}` | Append-only done / next / blockers | Member read |
+| `botWorkspaces/{w}/tickets/{t}/attachments/{a}` | Screenshot metadata; bytes live under `teamPrivate/{w}/{t}/{a}` | Server only |
 | `botWorkspaces/{w}/botStatus/{botId}` | Live state, active ticket, lease expiry, heartbeat | Member read |
 | `botWorkspaces/{w}/pools/{accountId}` | Per-account active/idle counts for balancing | Member read |
 | `botWorkspaces/{w}/leases/{leaseId}` | Lease metadata without the fencing token | Member read |
@@ -89,6 +90,8 @@ Already built before this slice: human roles owner/admin/member/viewer, bot role
 This slice adds owner role changes, bot-to-bot handoff with notes, owner reassignment of live work, child-ticket linking, backlog rank controls, an urgent filter, a compact owner dashboard, and a handoff-to-review automation that still respects the review cap.
 
 Cross-bot review: a worker calls `submit_for_review`, which saves the handoff note, releases the worker, increments `reviewRound`, and assigns a different active bot whose ceiling includes `reviews:write`. The reviewer records test results, then approves or requests changes. Approval is stored with the linked PR head SHA and is cleared if that SHA changes. Reviewer approval can move the ticket to Done. Bots cannot mark Done themselves. Requested changes return the ticket to Ready for the original author. Merge approval stays a separate owner action. Firestore rules for `tickets/{t}/reviews` are in this PR and are not published until Dalton asks.
+
+Screenshots: bots with `attachments:write` POST PNG/JPEG/WebP bytes to `/tickets/{id}/attachments`. The server sniffs the content, rejects SVG/HTML and oversized files, and stores the object on the server-only `teamPrivate/` path. Reads go through the bot or owner API. Existing deny-by-default Storage rules already cover that path, so this slice does not change `storage.rules`. Account deletion removes the workspace prefix.
 
 ## Tests
 

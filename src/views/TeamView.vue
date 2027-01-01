@@ -112,6 +112,9 @@
         <p class="tm-muted">Stop if: {{ selected.stopIf || '—' }}</p>
         <p class="tm-muted">Repo: {{ selected.repo || '—' }} · {{ botName(selected.assigneeBotId) || 'Unassigned' }} · rank {{ selected.rank || 0 }}</p>
         <p v-if="selected.reviewerBotId || selected.authorBotId" class="tm-muted" data-test="ticket-review-line">Author {{ botName(selected.authorBotId) || '—' }} · Reviewer {{ botName(selected.reviewerBotId) || '—' }} · round {{ selected.reviewRound || 0 }}</p>
+        <p v-for="file in selectedAttachments" :key="file.id" class="tm-muted" data-test="ticket-attachment">
+          <img v-if="file.src" :src="file.src" :alt="file.name || 'Screenshot'" class="tm-shot" />
+        </p>
         <p v-if="selected.childIds && selected.childIds.length" class="tm-muted">Children: {{ selected.childIds.join(', ') }}</p>
         <p v-if="selectedPr && prHref(selectedPr)" class="tm-muted" data-test="ticket-pr">PR: <a :href="prHref(selectedPr)" target="_blank" rel="noopener noreferrer">{{ selectedPr.repo }}#{{ selectedPr.number }}</a> · {{ selectedPr.reviewStatus }}<span v-if="selectedPr.risky"> · risky</span></p>
         <button v-if="selectedPr && selectedPr.risky && !selectedPr.mergeApprovedBy" type="button" class="tm-mini" data-test="pr-merge-ok" :disabled="busy || demo" @click="approveMerge">OK risky merge</button>
@@ -136,7 +139,9 @@
           <button type="button" class="tm-mini" @click="openMessages(null, 'bot_crabby')">DM Crabby</button>
         </div>
         <div class="tm-chat">
-          <p v-for="m in chat" :key="m.id"><b>{{ m.authorName }}</b> {{ m.text }} <small v-if="m.mentions && m.mentions.length">@{{ m.mentions.join(' @') }}</small></p>
+          <p v-for="m in chat" :key="m.id"><b>{{ m.authorName }}</b> {{ m.text }} <small v-if="m.mentions && m.mentions.length">@{{ m.mentions.join(' @') }}</small>
+            <img v-for="(shot, i) in (m.shots || [])" :key="i" :src="shot" alt="Screenshot" class="tm-shot" />
+          </p>
         </div>
         <form class="tm-row" @submit.prevent="sendChat">
           <input v-model="chatText" data-test="team-chat-text" maxlength="4000" placeholder="Message @Crabby" />
@@ -200,6 +205,7 @@ const botMenuId = ref('');
 const botPreset = ref('work');
 const issuedKey = ref('');
 const newBotName = ref('');
+const selectedAttachments = ref([]);
 const columns = [
   { id: 'backlog', label: 'Backlog' },
   { id: 'ready', label: 'Ready' },
@@ -254,6 +260,13 @@ const load = async () => {
 const run = async (fn) => { busy.value = true; error.value = ''; try { await fn(); await load(); } catch (e) { error.value = e.message; } finally { busy.value = false; } };
 const bootstrap = () => run(async () => { const r = await teamApi('bootstrap'); workspaceId.value = r.workspaceId; });
 const saveRepo = () => run(() => teamApi('setPilotRepo', { workspaceId: workspaceId.value, repository: pilotRepo.value }));
+const shotSrc = async (ticketId, ref) => {
+  if (!ticketId || !ref || !/^att_[a-f0-9]{16}$/.test(ref)) return '';
+  try {
+    const file = await teamApi('getAttachment', { workspaceId: workspaceId.value, ticketId, attachmentId: ref });
+    return file.contentBase64 ? `data:${file.contentType};base64,${file.contentBase64}` : '';
+  } catch (e) { return ''; }
+};
 const openMessages = async (channelId, toId) => {
   chatOpen.value = true;
   chatChannel.value = channelId || '';
@@ -261,7 +274,17 @@ const openMessages = async (channelId, toId) => {
   if (demo.value) { chat.value = [{ id: 'm1', authorName: 'Crabby', text: 'Ready for the next ticket.', mentions: [] }]; return; }
   try {
     const r = await teamApi('listMessages', { workspaceId: workspaceId.value, channelId: channelId || undefined, toId: toId || undefined });
-    chat.value = r.messages || [];
+    const ticketId = String(channelId || '').startsWith('ticket_') ? channelId.slice(7) : '';
+    const rows = [];
+    for (const m of (r.messages || [])) {
+      const shots = [];
+      for (const a of (m.attachments || [])) {
+        const src = await shotSrc(ticketId || m.ticketId, a.ref);
+        if (src) shots.push(src);
+      }
+      rows.push({ ...m, shots });
+    }
+    chat.value = rows;
   } catch (e) { error.value = e.message; }
 };
 const onChatFile = (e) => { chatFile.value = (e.target.files && e.target.files[0]) || null; };
@@ -339,7 +362,15 @@ const open = async (t) => {
   selected.value = t;
   selectedPr.value = t.pr || null;
   if (demo.value) return;
-  try { const d = await teamApi('ticketDetail', { workspaceId: workspaceId.value, ticketId: t.id }); selected.value = d.ticket; selectedPr.value = d.pr; } catch (e) { error.value = e.message; }
+  try {
+    const d = await teamApi('ticketDetail', { workspaceId: workspaceId.value, ticketId: t.id });
+    selected.value = d.ticket; selectedPr.value = d.pr;
+    const shots = [];
+    for (const file of (d.attachments || [])) {
+      shots.push({ ...file, src: await shotSrc(t.id, file.id || file.attachmentId) });
+    }
+    selectedAttachments.value = shots;
+  } catch (e) { error.value = e.message; }
 };
 const approveMerge = () => run(async () => { await teamApi('approvePrMerge', { workspaceId: workspaceId.value, prId: selectedPr.value.id }); selected.value = null; selectedPr.value = null; });
 const create = () => run(async () => {
@@ -400,6 +431,7 @@ onMounted(load);
 .tm-flag { color: #FBBF24; font-size: 13px; }
 .tm-chat { max-height: 40vh; overflow: auto; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
 .tm-chat p { margin: 0; }
+.tm-shot { display: block; max-width: 100%; max-height: 160px; border-radius: 8px; margin-top: 6px; }
 @media (min-width: 900px) {
   .tm-col { flex-basis: 200px; }
   .tm-sheet { align-items: center; }

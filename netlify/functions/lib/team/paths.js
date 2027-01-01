@@ -21,6 +21,9 @@ const tickets = (w) => `${workspace(w)}/tickets`;
 const ticket = (w, id) => `${tickets(w)}/${id}`;
 const handoffs = (w, t) => `${ticket(w, t)}/handoffs`;
 const reviews = (w, t) => `${ticket(w, t)}/reviews`;
+const attachments = (w, t) => `${ticket(w, t)}/attachments`;
+const attachment = (w, t, id) => `${attachments(w, t)}/${id}`;
+const attachmentStoragePath = (w, t, id) => `teamPrivate/${w}/${t}/${id}`;
 const botStatusCol = (w) => `${workspace(w)}/botStatus`;
 const botStatus = (w, botId) => `${botStatusCol(w)}/${botId}`;
 const pools = (w) => `${workspace(w)}/pools`;
@@ -49,5 +52,5 @@ module.exports = {
   COL, workspace, members, member, projects, project, tickets, ticket, handoffs,
   botStatusCol, botStatus, pools, pool, leases, lease, userWorkspace, leaseSecret,
   apiKey, pairing, invite, idempotency, outbox, digest, auditCol, audit, botWorkSecret,
-  prs, pr, githubToken, channels, channel, messages, reviews,
+  prs, pr, githubToken, channels, channel, messages, reviews, attachments, attachment, attachmentStoragePath,
 };

@@ -22,6 +22,8 @@ const TOOLS = [
   { name: 'post_comment', description: 'Post a comment on a ticket channel.', inputSchema: { type: 'object', properties: { ticketId: { type: 'string' }, text: { type: 'string' } }, required: ['ticketId', 'text'] } },
   { name: 'list_comments', description: 'List comments on a ticket channel.', inputSchema: { type: 'object', properties: { ticketId: { type: 'string' } }, required: ['ticketId'] } },
   { name: 'link_pr', description: 'Link a GitHub pull request to a ticket.', inputSchema: { type: 'object', properties: { ticketId: { type: 'string' }, repo: { type: 'string' }, number: { type: 'number' }, title: { type: 'string' }, headSha: { type: 'string' } }, required: ['ticketId', 'repo', 'number'] } },
+  { name: 'attach_screenshot', description: 'Upload a PNG, JPEG, or WebP screenshot to a ticket.', inputSchema: { type: 'object', properties: { ticketId: { type: 'string' }, contentBase64: { type: 'string' }, contentType: { type: 'string' }, name: { type: 'string' } }, required: ['ticketId', 'contentBase64'] } },
+  { name: 'get_attachment', description: 'Read a ticket screenshot as base64 image content.', inputSchema: { type: 'object', properties: { ticketId: { type: 'string' }, attachmentId: { type: 'string' } }, required: ['ticketId', 'attachmentId'] } },
 ];
 
 const rpcResult = (id, result) => ({ jsonrpc: '2.0', id, result });
@@ -48,6 +50,8 @@ async function callTool(db, auth, name, args = {}, nowMs = Date.now()) {
   if (name === 'post_comment') return botApi.route(db, auth, { method: 'POST', path: `/tickets/${args.ticketId}/comments`, body: args, nowMs, headers: {} });
   if (name === 'list_comments') return botApi.route(db, auth, { method: 'GET', path: `/tickets/${args.ticketId}/comments`, nowMs, headers: {} });
   if (name === 'link_pr') return botApi.route(db, auth, { method: 'POST', path: `/tickets/${args.ticketId}/pr`, body: args, nowMs, headers: {} });
+  if (name === 'attach_screenshot') return botApi.route(db, auth, { method: 'POST', path: `/tickets/${args.ticketId}/attachments`, body: args, nowMs, headers: {} });
+  if (name === 'get_attachment') return botApi.route(db, auth, { method: 'GET', path: `/tickets/${args.ticketId}/attachments/${args.attachmentId}`, nowMs, headers: {} });
   throw Object.assign(new Error('Unknown tool'), { status: 404, code: 'UNKNOWN_TOOL' });
 }
 

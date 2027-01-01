@@ -13,6 +13,7 @@ const { deliverOutbox } = require('./notifySend');
 const jira = require('./jira');
 const { ROLE_SCOPES, allowedScopes } = require('./scopes');
 const review = require('./review');
+const attachments = require('./attachments');
 
 async function maybeDeliver(db) {
   try { await deliverOutbox(db); } catch (e) { /* delivery stays best-effort and gated */ }
@@ -301,6 +302,24 @@ async function route(db, auth, { method, path, query, body, headers, nowMs = Dat
     await loadBotTicket(db, auth.workspaceId, commentsGet[1], auth.botId);
     const channelId = `ticket_${commentsGet[1]}`;
     return { channelId, messages: await messages.listMessages(db, { workspaceId: auth.workspaceId, channelId }) };
+  }
+  const attach = /^\/tickets\/([^/]+)\/attachments$/.exec(p);
+  if (method === 'POST' && attach) {
+    requireScope(auth.scopes, 'attachments:write');
+    return attachments.uploadAttachment(db, {
+      workspaceId: auth.workspaceId, ticketId: attach[1], caller: { type: 'bot', id: auth.botId }, body: body || {}, nowMs,
+    });
+  }
+  if (method === 'GET' && attach) {
+    requireScope(auth.scopes, 'tickets:read');
+    return { attachments: await attachments.listAttachments(db, { workspaceId: auth.workspaceId, ticketId: attach[1], caller: { type: 'bot', id: auth.botId } }) };
+  }
+  const attachOne = /^\/tickets\/([^/]+)\/attachments\/([^/]+)$/.exec(p);
+  if (method === 'GET' && attachOne) {
+    requireScope(auth.scopes, 'tickets:read');
+    return attachments.readAttachment(db, {
+      workspaceId: auth.workspaceId, ticketId: attachOne[1], attachmentId: attachOne[2], caller: { type: 'bot', id: auth.botId },
+    });
   }
   const commentsPost = /^\/tickets\/([^/]+)\/comments$/.exec(p);
   if (method === 'POST' && commentsPost) {

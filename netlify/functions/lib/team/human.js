@@ -14,6 +14,7 @@ const messages = require('./messages');
 const personal = require('./personal');
 const taskLock = require('./taskLock');
 const jira = require('./jira');
+const attachments = require('./attachments');
 
 const err = (status, code, message) => Object.assign(new Error(message), { status, code });
 const clip = (s, n) => String(s || '').trim().slice(0, n);
@@ -434,12 +435,21 @@ async function ticketDetail(db, { workspaceId, uid, ticketId }) {
     ? { id: prSnap.id, ...prSnap.data() }
     : null;
   const children = await readableChildIds(db, workspaceId, uid, ticket.childIds);
+  const files = await attachments.listAttachments(db, { workspaceId, ticketId, caller: { type: 'human', id: uid } });
   return {
     ticket: { id: snap.id, ...snap.data(), childIds: children },
     handoffs: handoffs.docs.map((d) => ({ id: d.id, ...d.data() })),
     pr,
     children,
+    attachments: files,
   };
+}
+
+async function getAttachment(db, { workspaceId, uid, ticketId, attachmentId }) {
+  await loadHuman(db, workspaceId, uid);
+  return attachments.readAttachment(db, {
+    workspaceId, ticketId, attachmentId, caller: { type: 'human', id: uid },
+  });
 }
 
 async function linkPr(db, { workspaceId, uid, name, ticketId, pr, nowMs = Date.now() }) {
@@ -480,7 +490,7 @@ const ACTIONS = {
   setBotPaused, stopBot, ticketDetail, linkPr, approvePrMerge, saveGithubToken,
   postMessage, listMessages, listPersonal, createPersonal, importPersonal, acceptPersonalImport,
   taskLockStatus, setTaskLock, completePersonal, emergencyUnlock, noteLockAppsChanged,
-  setMemberRole, reassignLive, rankTicket, ownerDashboard,
+  setMemberRole, reassignLive, rankTicket, ownerDashboard, getAttachment,
 };
 
 const IDENTITY_FIELDS = ['uid', 'email', 'name', 'emailVerified', 'email_verified', 'nowMs'];
