@@ -5,6 +5,7 @@ const { DEFAULTS } = require('./defaults');
 const { toMs } = require('./tokens');
 const { outboxRecord } = require('./outbox');
 const { isPersonalTicket } = require('./access');
+const { rolloverMustDos } = require('./taskLock');
 
 async function sweepWorkspace(db, workspaceId, nowMs = Date.now()) {
   const expired = await claims.sweepExpired(db, { workspaceId, nowMs });
@@ -32,7 +33,8 @@ async function sweepWorkspace(db, workspaceId, nowMs = Date.now()) {
     await db.doc(P.outbox(eventId)).set(record);
     unclaimed.push(doc.id);
   }
-  return { expired, unclaimed };
+  const rolled = await rolloverMustDos(db, workspaceId, nowMs);
+  return { expired, unclaimed, rolled };
 }
 
 async function sweepAll(db, nowMs = Date.now()) {

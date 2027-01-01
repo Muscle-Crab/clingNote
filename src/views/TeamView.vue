@@ -121,7 +121,7 @@
       <div class="tm-panel">
         <h2>Personal</h2>
         <p class="tm-muted">Today {{ personal.today.length }} · Upcoming {{ personal.upcoming.length }} · Backlog {{ personal.backlog.length }}</p>
-        <p v-for="t in [...personal.today, ...personal.upcoming, ...personal.backlog]" :key="t.id">{{ t.title }}</p>
+        <p v-for="t in [...personal.today, ...personal.upcoming, ...personal.backlog]" :key="t.id">{{ t.title }} <button v-if="t.status !== 'done'" type="button" class="tm-mini" @click="completePersonal(t.id)">Done</button></p>
         <textarea v-model="importText" rows="3" data-test="personal-import" placeholder="Paste notes. One task per line." />
         <input type="file" accept="image/*" data-test="personal-photo" @change="onPersonalPhoto" />
         <div class="tm-row">
@@ -252,6 +252,10 @@ const onPersonalPhoto = (e) => run(async () => {
   const r = await teamApi('importPersonal', { workspaceId: workspaceId.value, imageBase64, mimeType: file.type || 'image/jpeg' });
   drafts.value = r.extracted || [];
   importId.value = r.importId;
+});
+const completePersonal = (ticketId) => run(async () => {
+  await teamApi('completePersonal', { workspaceId: workspaceId.value, ticketId });
+  await openPersonal();
 });
 const acceptPersonal = () => run(async () => {
   await teamApi('acceptPersonalImport', { workspaceId: workspaceId.value, importId: importId.value, accepted: drafts.value });
