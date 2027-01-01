@@ -74,6 +74,36 @@ await step('risky merge stays blocked until Dalton OKs it, and merge is never ex
   if (result.merged) throw new Error('must not merge');
 });
 
+await step('sync without a stored token keeps the stored PR state', async () => {
+  const botApi = require('../netlify/functions/lib/team/botApi.js');
+  const issued = await dispatch(db, owner, { action: 'issueKey', workspaceId, botId: 'bot_crabby' });
+  const auth = await botApi.authenticate(db, issued.token);
+  const before = (await db.doc(`botWorkspaces/${workspaceId}/prs/${globalThis.__pr}`).get()).data();
+  if (before.state !== 'open') throw new Error('expected stored state open');
+  const synced = await botApi.route(db, auth, {
+    method: 'POST', path: '/prs/sync',
+    body: { prId: globalThis.__pr, snapshot: { state: 'closed', reviewStatus: 'approved' } },
+    headers: {},
+  });
+  if (synced.state !== 'open') throw new Error('bot snapshot changed PR state without a GitHub check');
+  const after = (await db.doc(`botWorkspaces/${workspaceId}/prs/${globalThis.__pr}`).get()).data();
+  if (after.state !== 'open') throw new Error('stored PR state was overwritten');
+  globalThis.__botToken = issued.token;
+});
+
+await step('sync takes PR state from GitHub when the bot token is stored', async () => {
+  await dispatch(db, owner, {
+    action: 'saveGithubToken', workspaceId, botId: 'bot_crabby', token: 'ghp_test_token_value', repos: ['Muscle-Crab/clingNote'],
+  });
+  const synced = await github.syncPullRequest(db, {
+    workspaceId, prId: globalThis.__pr, botId: 'bot_crabby',
+    snapshot: { state: 'open', reviewStatus: 'approved' },
+    fetchImpl: async () => ({ ok: true, json: async () => ({ state: 'closed', merged: false, additions: 4, deletions: 1 }) }),
+  });
+  if (synced.state !== 'closed') throw new Error('verified GitHub state was not stored');
+  await db.doc(`botWorkspaces/${workspaceId}/prs/${globalThis.__pr}`).set({ state: 'open' }, { merge: true });
+});
+
 await step('GitHub token is stored server-side and not returned', async () => {
   const saved = await dispatch(db, owner, {
     action: 'saveGithubToken', workspaceId, botId: 'bot_crabby', token: 'ghp_test_token_value', repos: ['Muscle-Crab/clingNote'],
