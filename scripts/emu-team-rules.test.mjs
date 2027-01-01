@@ -171,6 +171,11 @@ await step('personal tickets and imports are readable only by their owner', asyn
   await db.doc(`botWorkspaces/${WS}/prs/public-pr`).set({ ticketId: 't1', repo: 'Muscle-Crab/clingNote', number: 98 });
   await db.doc(`botWorkspaces/${WS}/leases/lease-personal`).set({ ticketId: 'p-owner', botId: 'bot_crabby', status: 'active' });
   await db.doc(`botWorkspaces/${WS}/audit/audit-personal`).set({ ticketId: 'p-owner', action: 'ticket.update' });
+  await db.doc(`botWorkspaces/${WS}/audit/audit-dm`).set({
+    ticketId: null, action: 'message.post', actorId: OWNER,
+    detail: { channelId: OWNER < MEMBER ? `dm_${OWNER}_${MEMBER}` : `dm_${MEMBER}_${OWNER}`, mentions: [MEMBER] },
+  });
+  await db.doc('botWorkSecrets/seed').set({ activeTicketId: 'p-owner', leaseId: 'lease-personal' });
 
   await assertSucceeds(getDoc(doc(ownerDb, 'botWorkspaces', WS, 'channels', 'ticket_p-owner')));
   await assertSucceeds(getDoc(doc(ownerDb, 'botWorkspaces', WS, 'channels', 'ticket_p-owner', 'messages', 'm1')));
@@ -184,6 +189,9 @@ await step('personal tickets and imports are readable only by their owner', asyn
   await assertFails(getDoc(doc(memberDb, 'botWorkspaces', WS, 'audit', 'audit-personal')));
   await assertSucceeds(getDoc(doc(ownerDb, 'botWorkspaces', WS, 'leases', 'lease-personal')));
   await assertSucceeds(getDoc(doc(ownerDb, 'botWorkspaces', WS, 'audit', 'audit-personal')));
+  await assertFails(getDoc(doc(ownerDb, 'botWorkspaces', WS, 'audit', 'audit-dm')));
+  await assertFails(getDoc(doc(memberDb, 'botWorkspaces', WS, 'audit', 'audit-dm')));
+  await assertFails(getDoc(doc(ownerDb, 'botWorkSecrets', 'seed')));
 });
 
 await step('client list queries cannot read personal tickets, leases, audit, prs, or related collections', async () => {

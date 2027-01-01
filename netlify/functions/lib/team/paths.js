@@ -36,6 +36,7 @@ const channel = (w, id) => `${channels(w)}/${id}`;
 const messages = (w, channelId) => `${channel(w, channelId)}/messages`;
 const userWorkspace = (uid, w) => `${COL.userWorkspaces}/${uid}/workspaces/${w}`;
 const leaseSecret = (leaseId) => `${COL.leaseSecrets}/${leaseId}`;
+const botWorkSecret = (workspaceId, botId) => `botWorkSecrets/${workspaceId}_${botId}`;
 const apiKey = (hash) => `${COL.apiKeys}/${hash}`;
 const pairing = (hash) => `${COL.pairings}/${hash}`;
 const invite = (hash) => `${COL.invites}/${hash}`;
@@ -46,6 +47,6 @@ const digest = (id) => `${COL.digests}/${id}`;
 module.exports = {
   COL, workspace, members, member, projects, project, tickets, ticket, handoffs,
   botStatusCol, botStatus, pools, pool, leases, lease, userWorkspace, leaseSecret,
-  apiKey, pairing, invite, idempotency, outbox, digest, auditCol, audit,
+  apiKey, pairing, invite, idempotency, outbox, digest, auditCol, audit, botWorkSecret,
   prs, pr, githubToken, channels, channel, messages,
 };

@@ -44,6 +44,7 @@ async function me(db, auth) {
   requireScope(auth.scopes, 'workspace:read');
   const status = await db.doc(P.botStatus(auth.workspaceId, auth.botId)).get();
   const ws = await db.doc(P.workspace(auth.workspaceId)).get();
+  const resolved = status.exists ? await claims.resolveBotStatus(db, auth.workspaceId, auth.botId, status.data()) : null;
   return {
     botId: auth.botId,
     name: auth.bot.verifiedName || auth.bot.displayName,
@@ -52,14 +53,14 @@ async function me(db, auth) {
     scopes: auth.scopes,
     workspaceId: auth.workspaceId,
     repository: (ws.exists && ws.data().pilot && ws.data().pilot.repository) || null,
-    status: status.exists ? status.data() : null,
+    status: resolved,
   };
 }
 
 async function currentTicket(db, auth) {
   requireScope(auth.scopes, 'tickets:read');
   const statusSnap = await db.doc(P.botStatus(auth.workspaceId, auth.botId)).get();
-  const status = statusSnap.exists ? statusSnap.data() : {};
+  const status = statusSnap.exists ? await claims.resolveBotStatus(db, auth.workspaceId, auth.botId, statusSnap.data()) : {};
   if (!status.activeTicketId) return { ticket: null, handoff: null, lease: null };
   const ticketSnap = await db.doc(P.ticket(auth.workspaceId, status.activeTicketId)).get();
   if (ticketSnap.exists && !canAccessTicket({ type: 'bot', id: auth.botId }, ticketSnap.data())) {
@@ -184,7 +185,7 @@ async function flagStuck(db, auth, { ticketId, reason, nowMs }) {
   const ref = db.doc(P.ticket(auth.workspaceId, ticketId));
   const ticket = snap.data();
   const statusSnap = await db.doc(P.botStatus(auth.workspaceId, auth.botId)).get();
-  const status = statusSnap.exists ? statusSnap.data() : {};
+  const status = statusSnap.exists ? await claims.resolveBotStatus(db, auth.workspaceId, auth.botId, statusSnap.data()) : {};
   const holds = status.activeTicketId === ticketId || ticket.assigneeBotId === auth.botId;
   const reviewing = auth.bot.role === 'reviewer' && (status.activeReviewTicketId === ticketId || ticket.status === 'in_review');
   if (!holds && !reviewing) throw err(403, 'NOT_ASSIGNED', 'Bot must hold the ticket or be reviewing it');
