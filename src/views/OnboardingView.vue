@@ -51,6 +51,13 @@
         </div>
       </section>
 
+      <section v-else-if="STEPS[step] === 'category'" class="ob-sec" data-test="ob-category">
+        <p class="ob-k">Step {{ stepNo('category') }}</p><h1 class="ob-h">Which is your default for <span>new tasks?</span></h1>
+        <p class="ob-p">Home can switch between Personal and Work anytime. This is the starting choice.</p>
+        <button type="button" class="ob-row" :class="{ on: a.defaultTaskCategory === 'personal' }" data-test="ob-category-personal" @click="a.defaultTaskCategory = 'personal'"><span class="em">🏠</span><span><b>Personal</b><small>Life, home, health, and everything that isn't work.</small></span></button>
+        <button type="button" class="ob-row" :class="{ on: a.defaultTaskCategory === 'work' }" data-test="ob-category-work" @click="a.defaultTaskCategory = 'work'"><span class="em">💼</span><span><b>Work</b><small>Job tasks, meetings, and projects.</small></span></button>
+      </section>
+
       <section v-else-if="STEPS[step] === 'schedule'" class="ob-sec">
         <p class="ob-k">Step {{ stepNo('schedule') }}</p><h1 class="ob-h">Your daily <span>rhythm</span></h1><p class="ob-p">We'll nudge you to start your day and wrap it up on time.</p>
         <div class="ob-field" data-test="ob-wake-locked"><span>☀️ Your day can start from</span><b>{{ wakeLabel }}</b></div>
@@ -124,6 +131,7 @@ import { useRoute, useRouter } from 'vue-router';
 import AppStoreButton from '@/components/AppStoreButton.vue';
 import { auth } from '@/firebaseConfig';
 import { ensureUserDoc, saveUserFields } from '@/utils/userDoc';
+import { normBucket } from '@/utils/taskBucket';
 import { isNativeIOS } from '@/utils/platform';
 import { requestNativePushPermission, getNativePushState } from '@/utils/nativePush';
 import PaywallPanel from '@/components/paywall/PaywallPanel.vue';
@@ -141,7 +149,7 @@ import { adoptSentReport, sentReport } from '@/utils/usageSnapshot';
 import { localDateStr } from '@/utils/streak';
 
 // 'alarm' (iOS app only): optional wake-up alarm opt-in right after the day-start step. index STEPS.length = paywall
-const STEPS = ['welcome', 'whatsnew', 'age', 'goals', 'schedule', ...(isNativeIOS() ? ['alarm'] : []), 'strictness', 'notifications', ...(lockAvailable() ? ['applock', 'vault'] : [])];
+const STEPS = ['welcome', 'whatsnew', 'age', 'goals', 'category', 'schedule', ...(isNativeIOS() ? ['alarm'] : []), 'strictness', 'notifications', ...(lockAvailable() ? ['applock', 'vault'] : [])];
 const stepNo = (id) => STEPS.indexOf(id) - 1; // "Step N" counter: welcome + age are not numbered
 const GOALS = [
   { id: 'work', e: '💼', l: 'Crush work tasks' }, { id: 'fitness', e: '💪', l: 'Work out consistently' },
@@ -156,7 +164,7 @@ const STRICT = [
 const route = useRoute(); const router = useRouter();
 const step = ref(route.query.step === 'paywall' ? STEPS.length : Math.min(Number(route.query.step) || 0, STEPS.length));
 const name = ref('');
-const a = reactive({ goals: [], wakeTime: '07:00', deadline: '21:00', bedTime: '23:00', strictness: 'firm', bossMode: 'simple', notifications: 'unknown', age: null, wakeAlarm: 'unknown' });
+const a = reactive({ goals: [], wakeTime: '07:00', deadline: '21:00', bedTime: '23:00', strictness: 'firm', bossMode: 'simple', notifications: 'unknown', age: null, wakeAlarm: 'unknown', defaultTaskCategory: 'personal' });
 // Wake-up alarm step: default 7:00 AM, or the chosen day start minus 30 min when known. Saved as users/{uid}.wakeAlarmEnabled + wakeAlarmTime.
 const alarmTime = ref(DEFAULT_ALARM_TIME); const alarmBusy = ref(false);
 const ageState = computed(() => { const n = Number(a.age); if (!a.age && a.age !== 0) return 'empty'; if (!Number.isInteger(n) || n < 1 || n > 100) return 'invalid'; return n < 13 ? 'under' : 'ok'; });
@@ -192,10 +200,12 @@ onMounted(async () => {
   const cp = readCachedPlan(); if (cp) a.wakeTime = cp.wakeTime; alarmTime.value = defaultAlarmTime((cp && cp.wakeTime) || eh.plan.value?.wakeTime); // the wake time is picked in the pre-signup tutorial (and locked into the 8-hour day), not here
   try { const d = await ensureUserDoc(u); name.value = d.name || u.displayName || '';
     if (d.age) a.age = d.age;
-    if (d.onboarding) Object.assign(a, d.onboarding, cp ? { wakeTime: cp.wakeTime } : {}); } catch (e) { console.error('onboarding load', e.message); }
+    if (d.onboarding) Object.assign(a, d.onboarding, cp ? { wakeTime: cp.wakeTime } : {});
+    a.defaultTaskCategory = normBucket(d.defaultTaskCategory || a.defaultTaskCategory); } catch (e) { console.error('onboarding load', e.message); }
 });
 const persist = (extra = {}) => { const u = auth.currentUser; if (!u) return Promise.resolve();
-  return saveUserFields(u.uid, { onboarding: { ...a }, bossMode: a.bossMode === 'strict' ? 'strict' : 'simple', ...extra }).catch((e) => console.error('onboarding save', e.message)); };
+  const bucket = normBucket(a.defaultTaskCategory);
+  return saveUserFields(u.uid, { onboarding: { ...a, defaultTaskCategory: bucket }, bossMode: a.bossMode === 'strict' ? 'strict' : 'simple', defaultTaskCategory: bucket, activeTaskCategory: bucket, ...extra }).catch((e) => console.error('onboarding save', e.message)); };
 function go(n) {
   if (STEPS[step.value] === 'age' && n > step.value) { if (ageState.value !== 'ok') return; if (auth.currentUser) saveUserFields(auth.currentUser.uid, { age: Number(a.age), ageCollectedAt: new Date() }).catch(() => {}); }
   step.value = n; router.replace({ query: { ...route.query, step: n } }); persist(); }

@@ -3,6 +3,11 @@
     <div class="task-count">
       <h2 class="task-count-label">{{ label }}</h2>
       <span class="task-count-badge">{{ completed }}/{{ total }}</span>
+      <div v-if="isToday" class="bucket-switch" role="radiogroup" aria-label="Personal or Work" data-test="task-bucket-switch">
+        <button type="button" role="radio" class="bucket-btn" :class="{ 'bucket-btn--on': bucket === 'personal' }" :aria-checked="bucket === 'personal'" data-test="task-bucket-personal" @click="$emit('update:bucket', 'personal')">Personal</button>
+        <span class="bucket-sep" aria-hidden="true">|</span>
+        <button type="button" role="radio" class="bucket-btn" :class="{ 'bucket-btn--on': bucket === 'work' }" :aria-checked="bucket === 'work'" data-test="task-bucket-work" @click="$emit('update:bucket', 'work')">Work</button>
+      </div>
     </div>
     <div class="header-actions">
       <div v-if="isToday" ref="sortWrap" class="sort-wrap">
@@ -60,15 +65,20 @@ defineProps({
   soundEnabled: { type: Boolean, default: false },
   showCompleted: { type: Boolean, default: false },
   dayTools: Boolean, // Plan my day + Day templates live in this existing menu (no extra row on Home)
+  bucket: { type: String, default: 'personal' },
 });
-defineEmits(['toggle-sound', 'toggle-boss-voice', 'open-assistant', 'toggle-completed', 'update:prefs', 'plan-day', 'templates', 'show-tips']);
+defineEmits(['toggle-sound', 'toggle-boss-voice', 'open-assistant', 'toggle-completed', 'update:prefs', 'update:bucket', 'plan-day', 'templates', 'show-tips']);
 </script>
 
 <style scoped>
 .task-list-header { display: flex; align-items: center; justify-content: space-between; padding: var(--sp-2) 0; gap: var(--sp-2); }
-.task-count { display: flex; align-items: center; gap: var(--sp-2); }
+.task-count { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; flex-wrap: wrap; }
 .task-count-label { margin: 0; font-size: 24px; line-height: 28px; font-weight: 800; letter-spacing: -.01em; color: var(--c-text); }
 .task-count-badge { font-size: var(--fs-sm); font-weight: 700; font-family: 'JetBrains Mono', monospace; background: var(--c-accent-soft); color: var(--c-accent-text); padding: 2px 10px; border-radius: var(--r-pill); }
+.bucket-switch { display: inline-flex; align-items: center; gap: 2px; }
+.bucket-btn { background: none; border: none; padding: 4px 2px; min-height: 32px; color: var(--c-text-3); font: inherit; font-size: var(--fs-sm); font-weight: 700; cursor: pointer; }
+.bucket-btn--on { color: var(--c-accent-text); }
+.bucket-sep { color: var(--c-text-3); font-weight: 600; padding: 0 2px; }
 .header-actions { display: flex; align-items: center; gap: 2px; }
 .toggle-visibility { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 40px; min-height: 40px; background: none; border: none; color: var(--c-text-2); cursor: pointer; font-size: var(--fs-md); padding: 0 var(--sp-2); border-radius: var(--r); transition: color .15s, background .15s; }
 .toggle-visibility--text span { font-size: var(--fs-sm); }
