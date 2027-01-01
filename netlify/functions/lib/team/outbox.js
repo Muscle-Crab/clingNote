@@ -1,12 +1,13 @@
-// Transactional outbox records for Team notifications. Delivery is out of scope:
-// this module only writes durable, de-duplicated events.
-// Default policy: daily digest plus urgent pings. Heartbeats never notify.
+// Transactional outbox records for Team notifications.
+// Start and finish alerts send immediately. Other non-urgent events wait for the daily digest.
+// Heartbeats never notify.
 const P = require('./paths');
 
 const URGENT_TYPES = new Set([
   'needs.owner', 'merge.risky', 'urgent.unclaimed', 'urgent.interrupted',
   'security', 'member.removed', 'pool.paused',
 ]);
+const ALERT_TYPES = new Set(['ticket.started', 'ticket.completed']);
 
 const digestDateFor = (nowMs, timeZone = 'America/New_York') => {
   try {
@@ -16,8 +17,18 @@ const digestDateFor = (nowMs, timeZone = 'America/New_York') => {
   }
 };
 
+const localHourFor = (nowMs, timeZone = 'America/New_York') => {
+  try {
+    const hour = new Intl.DateTimeFormat('en-US', { timeZone, hour: 'numeric', hourCycle: 'h23' }).format(new Date(nowMs));
+    return Number(hour);
+  } catch (e) {
+    return new Date(nowMs).getUTCHours();
+  }
+};
+
 const channelFor = (type, notificationSettings = {}) => {
   if (URGENT_TYPES.has(type)) return 'urgent';
+  if (ALERT_TYPES.has(type)) return 'alert';
   if (notificationSettings.mode === 'immediate') return 'urgent';
   return 'digest';
 };
@@ -50,5 +61,11 @@ function startEventId(workspaceId, ticketId, attempt) {
 function expireEventId(workspaceId, ticketId, attempt) {
   return `${workspaceId}_${ticketId}_expire_${attempt}`;
 }
+function completeEventId(workspaceId, ticketId, attempt) {
+  return `${workspaceId}_${ticketId}_complete_${attempt}`;
+}
 
-module.exports = { URGENT_TYPES, digestDateFor, channelFor, outboxRecord, writeOutbox, startEventId, expireEventId };
+module.exports = {
+  URGENT_TYPES, ALERT_TYPES, digestDateFor, localHourFor, channelFor, outboxRecord, writeOutbox,
+  startEventId, expireEventId, completeEventId,
+};
