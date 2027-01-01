@@ -58,12 +58,15 @@ await step('owner deletion archives the workspace, drops keys, releases claims, 
     name: 'shot.png', contentType: 'image/png',
   });
   await db.doc('botOauthClients/client-del').set({ clientId: 'client-del' });
+  await db.doc('botOauthClients/client-approved').set({ clientId: 'client-approved', approvedWorkspaceId: workspaceId });
   await db.doc('botOauthCodes/code-del').set({ workspaceId, clientId: 'client-del' });
+  await db.doc(`botAccountIdentities/${workspaceId}_hash`).set({ workspaceId, accountId: 'acct-1' });
+  await db.doc('botWebhookSecrets/bot_crabby').set({ botId: 'bot_crabby', secret: 'wake-secret' });
   await db.doc('botWakeJobs/wake-del').set({ workspaceId, botId: 'bot_crabby', ticketId: created.ticketId });
   await deleteTeamRecords(db, owner.uid);
   const shot = await db.doc(`botWorkspaces/${workspaceId}/tickets/${created.ticketId}/attachments/shot1`).get();
   if (shot.exists) throw new Error('attachment metadata remains');
-  for (const path of ['botOauthClients/client-del', 'botOauthCodes/code-del', 'botWakeJobs/wake-del']) {
+  for (const path of ['botOauthClients/client-del', 'botOauthClients/client-approved', 'botOauthCodes/code-del', 'botWakeJobs/wake-del', `botAccountIdentities/${workspaceId}_hash`, 'botWebhookSecrets/bot_crabby']) {
     const row = await db.doc(path).get();
     if (row.exists) throw new Error(path + ' remains');
   }

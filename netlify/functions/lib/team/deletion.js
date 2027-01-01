@@ -115,6 +115,8 @@ async function archiveOwnedWorkspace(db, workspaceId, uid) {
   await deleteWorkspaceAttachments(db, workspaceId);
   await deleteOauthRecords(db, workspaceId);
   await deleteWorkspaceQuery(db, 'botWakeJobs', workspaceId);
+  await deleteAccountIdentities(db, workspaceId);
+  await deleteBotSecrets(db, workspaceId);
 }
 
 async function deleteOauthRecords(db, workspaceId) {
@@ -125,13 +127,29 @@ async function deleteOauthRecords(db, workspaceId) {
     await doc.ref.delete();
   }
   const clients = await db.collection('botOauthClients').where('workspaceId', '==', workspaceId).get();
-  for (const doc of clients.docs) {
+  const approved = await db.collection('botOauthClients').where('approvedWorkspaceId', '==', workspaceId).get();
+  for (const doc of [...clients.docs, ...approved.docs]) {
     clientIds.add(doc.id);
     await doc.ref.delete();
   }
   for (const clientId of clientIds) {
     const stillUsed = await db.collection('botOauthCodes').where('clientId', '==', clientId).limit(1).get();
     if (stillUsed.empty) await db.doc(`botOauthClients/${clientId}`).delete().catch(() => {});
+  }
+}
+
+async function deleteAccountIdentities(db, workspaceId) {
+  const snap = await db.collection('botAccountIdentities').get();
+  for (const doc of snap.docs) {
+    if (doc.id.startsWith(`${workspaceId}_`) || doc.data().workspaceId === workspaceId) await doc.ref.delete();
+  }
+}
+
+async function deleteBotSecrets(db, workspaceId) {
+  const members = await db.collection(P.members(workspaceId)).get();
+  for (const member of members.docs) {
+    if (member.data().type !== 'bot') continue;
+    await db.doc(`botWebhookSecrets/${member.id}`).delete().catch(() => {});
   }
 }
 
