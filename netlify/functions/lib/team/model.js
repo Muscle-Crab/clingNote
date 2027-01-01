@@ -115,6 +115,8 @@ async function createTicket(db, { workspaceId, ticketId, projectId, fields, nowM
     repo: projectFields.repo,
     project: projectFields.project,
     projectLinks: projectFields.projectLinks,
+    category: fields.category === 'personal' || (fields.labels || []).includes('personal') ? 'personal' : 'work',
+    notes: fields.notes || '',
     targetBranch: fields.targetBranch || projectSnap.data().targetBranch || 'main',
     proofRequired: fields.proofRequired || '', priority: fields.priority || 'normal',
     labels: fields.labels || [], reporterId: fields.reporterId, assigneeBotId: fields.assigneeBotId || null,

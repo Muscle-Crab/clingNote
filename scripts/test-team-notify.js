@@ -10,6 +10,8 @@ assert.strictEqual(canSend({ TEAM_NOTIFY_SEND: '1', CI: '1' }), false);
 assert.strictEqual(channelFor('ticket.started'), 'alert');
 assert.strictEqual(channelFor('ticket.completed'), 'alert');
 assert.strictEqual(channelFor('urgent.unclaimed'), 'urgent');
+assert.strictEqual(channelFor('needs.owner'), 'urgent');
+assert.strictEqual(channelFor('ticket.next_up_busy'), 'urgent');
 assert.strictEqual(channelFor('lease.expired'), 'digest');
 const start = outboxRecord({
   eventId: 'e1', workspaceId: 'ws', type: 'ticket.started', recipientUid: 'u1',

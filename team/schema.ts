@@ -174,6 +174,8 @@ export interface BotTicket {
   repo: string;
   project: string;
   projectLinks: { kind: 'repo' | 'doc' | 'app_store' | 'link'; url: string }[];
+  category: 'personal' | 'work';
+  notes: string;
   targetBranch: string;
   proofRequired: string;
   priority: TicketPriority;

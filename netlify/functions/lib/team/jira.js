@@ -86,6 +86,8 @@ function ticketRecord({ projectId, project, fields, now }) {
       repo: Object.prototype.hasOwnProperty.call(fields, 'repo') ? String(fields.repo || '') : '',
       project: fields.project || '',
       projectLinks: Array.isArray(fields.projectLinks) ? fields.projectLinks : [],
+      category: fields.category === 'personal' || (fields.labels || []).includes('personal') ? 'personal' : 'work',
+      notes: fields.notes || '',
       targetBranch: fields.targetBranch || project.targetBranch || 'main',
       proofRequired: fields.proofRequired || '', priority: fields.priority || 'normal',
       labels: fields.labels || [], reporterId: fields.reporterId, assigneeBotId: fields.assigneeBotId || null,
