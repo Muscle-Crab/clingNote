@@ -69,9 +69,17 @@ await step('new uploads reject oversized files, SVG, HTML, and other-user overwr
   await assertFails(put(ownerStore, `users/${OWNER}/uploads/x.html`, { data: bytes(16), meta: { contentType: 'text/html' } }));
   const path = `users/${OWNER}/task_files/doc1.pdf`;
   await assertSucceeds(put(ownerStore, path, pdf()));
-  // Production Storage treats a second upload as update (denied). The emulator classifies it as create,
-  // so this assertion checks the cross-user overwrite that both engines deny.
+  // Create rules no longer read `resource` (production Storage throws Null value error on it).
+  // Overwrites stay denied by `allow update: if false`. The emulator may classify a second
+  // upload as create, so this assertion checks the cross-user overwrite both engines deny.
   await assertFails(put(otherStore, path, pdf()));
+});
+
+await step('storage create rules do not read resource, and update stays denied', async () => {
+  const rules = fs.readFileSync(new URL('../storage.rules', import.meta.url), 'utf8');
+  if (rules.includes('resource == null')) throw new Error('create rules still read resource');
+  const updates = rules.split('\n').filter((line) => line.includes('allow update:'));
+  if (!updates.length || updates.some((line) => !line.includes('if false'))) throw new Error('update is not denied');
 });
 
 await step('DOCX and room video within limits are allowed; oversized room image is denied', async () => {
