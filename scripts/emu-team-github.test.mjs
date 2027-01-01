@@ -29,7 +29,7 @@ await step('ticket links to a real PR URL and stores review status', async () =>
   });
   if (!linked.url.includes('/pull/13')) throw new Error('missing PR url');
   const synced = await github.syncPullRequest(db, {
-    workspaceId, prId: linked.prId,
+    workspaceId, prId: linked.prId, caller: { type: 'human', id: owner.uid },
     snapshot: { state: 'open', reviewStatus: 'approved', merged: true, files: ['firestore.rules'], additions: 10, deletions: 1 },
   });
   if (!synced.risky) throw new Error('rules change should be risky');
@@ -96,7 +96,7 @@ await step('sync takes PR state from GitHub when the bot token is stored', async
     action: 'saveGithubToken', workspaceId, botId: 'bot_crabby', token: 'ghp_test_token_value', repos: ['Muscle-Crab/clingNote'],
   });
   const synced = await github.syncPullRequest(db, {
-    workspaceId, prId: globalThis.__pr, botId: 'bot_crabby',
+    workspaceId, prId: globalThis.__pr, botId: 'bot_crabby', caller: { type: 'bot', id: 'bot_crabby' },
     snapshot: { state: 'open', reviewStatus: 'approved' },
     fetchImpl: async () => ({ ok: true, json: async () => ({ state: 'closed', merged: false, additions: 4, deletions: 1 }) }),
   });

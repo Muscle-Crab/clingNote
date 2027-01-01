@@ -3,7 +3,7 @@
 const P = require('./paths');
 const model = require('./model');
 const { writeAudit } = require('./audit');
-const { loadHuman, requireWrite } = require('./access');
+const { loadHuman, requireWrite, canAccessTicket, isPersonalTicket } = require('./access');
 
 const err = (status, code, message) => Object.assign(new Error(message), { status, code });
 const clip = (s, n) => String(s || '').trim().slice(0, n);
@@ -29,11 +29,11 @@ function ownsPersonal(ticket, uid) {
 }
 
 function isPersonal(ticket) {
-  return !!(ticket && (ticket.labels || []).includes('personal'));
+  return isPersonalTicket(ticket);
 }
 
 function assertHumanTicketAccess(ticket, uid) {
-  if (isPersonal(ticket) && !ownsPersonal(ticket, uid)) {
+  if (!canAccessTicket({ type: 'human', id: uid }, ticket)) {
     throw err(404, 'NOT_FOUND', 'Ticket not found');
   }
 }
@@ -43,7 +43,9 @@ function assertPersonalLabelChange(ticket, uid, nextLabels) {
   const wasPersonal = isPersonal(ticket);
   const nowPersonal = nextLabels.includes('personal');
   if (wasPersonal === nowPersonal) return nextLabels;
-  const allowed = wasPersonal ? ownsPersonal(ticket, uid) : ticket.reporterId === uid;
+  const allowed = wasPersonal
+    ? canAccessTicket({ type: 'human', id: uid }, ticket)
+    : ticket.reporterId === uid;
   if (!allowed) throw err(404, 'NOT_FOUND', 'Ticket not found');
   return nextLabels;
 }
@@ -53,7 +55,7 @@ async function listPersonal(db, { workspaceId, uid, today }) {
   const snap = await db.collection(P.tickets(workspaceId)).get();
   const day = today || new Date().toISOString().slice(0, 10);
   const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
-    .filter((t) => (t.labels || []).includes('personal') && ownsPersonal(t, uid));
+    .filter((t) => isPersonalTicket(t) && canAccessTicket({ type: 'human', id: uid }, t));
   return {
     today: items.filter((t) => bucketOf(t, day) === 'today'),
     upcoming: items.filter((t) => bucketOf(t, day) === 'upcoming'),
