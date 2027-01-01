@@ -1,7 +1,7 @@
 // Team messaging: #general, per-ticket channels, DMs, @mentions, attachment refs.
 const P = require('./paths');
 const { writeAudit } = require('./audit');
-const { loadHuman, requireWrite } = require('./access');
+const { loadHuman, requireWrite, loadAccessibleTicket } = require('./access');
 
 const err = (status, code, message) => Object.assign(new Error(message), { status, code });
 const clip = (s, n) => String(s || '').trim().slice(0, n);
@@ -49,6 +49,7 @@ async function ensureChannel(db, workspaceId, channelId, meta, nowMs) {
 
 async function postMessage(db, { workspaceId, channelId, author, text, attachments = [], ticketId = null, nowMs = Date.now() }) {
   await assertChannelAccess(db, workspaceId, channelId, author.id);
+  await assertTicketChannelAccess(db, workspaceId, channelId, ticketId, author);
   const body = clip(text, 4000);
   if (!body && !(attachments && attachments.length)) throw err(400, 'BAD_REQUEST', 'Message text or attachment required');
   const membersSnap = await db.collection(P.members(workspaceId)).get();
@@ -68,7 +69,10 @@ async function postMessage(db, { workspaceId, channelId, author, text, attachmen
   };
   await ref.set(msg);
   await db.doc(P.channel(workspaceId, channelId)).set({ updatedAt: new Date(nowMs), lastText: body.slice(0, 140) }, { merge: true });
-  await writeAudit(db, { workspaceId, actorType: author.type, actorId: author.id, actorName: author.name, action: 'message.post', ticketId, detail: { channelId, mentions }, nowMs });
+  if (!String(channelId || '').startsWith('dm_')) {
+    const auditTicketId = ticketId || ticketIdFromChannel(channelId);
+    await writeAudit(db, { workspaceId, actorType: author.type, actorId: author.id, actorName: author.name, action: 'message.post', ticketId: auditTicketId, detail: { channelId, mentions }, nowMs });
+  }
   return { id: ref.id, ...msg };
 }
 
@@ -77,6 +81,22 @@ async function listMessages(db, { workspaceId, channelId, limit = 50 }) {
   return snap.docs.map((d) => ({ id: d.id, ...d.data() }))
     .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')))
     .slice(-limit);
+}
+
+function ticketIdFromChannel(channelId) {
+  const id = String(channelId || '');
+  return id.startsWith('ticket_') ? id.slice(7) : null;
+}
+
+async function assertTicketChannelAccess(db, workspaceId, channelId, ticketId, actor) {
+  const fromChannel = ticketIdFromChannel(channelId);
+  if (fromChannel && ticketId && fromChannel !== ticketId) {
+    throw err(400, 'CHANNEL_MISMATCH', 'channelId and ticketId must refer to the same ticket');
+  }
+  const ids = [...new Set([fromChannel, ticketId].filter(Boolean))];
+  for (const id of ids) {
+    await loadAccessibleTicket(db, workspaceId, id, { type: actor.type, id: actor.id });
+  }
 }
 
 async function humanPost(db, { workspaceId, uid, name, channelId, text, attachments, ticketId, toId, nowMs = Date.now() }) {
@@ -98,7 +118,8 @@ async function humanList(db, { workspaceId, uid, channelId, ticketId, toId }) {
   if (toId) id = dmId(uid, toId);
   if (ticketId && !channelId) id = ticketChannel(ticketId);
   await assertChannelAccess(db, workspaceId, id, uid);
+  await assertTicketChannelAccess(db, workspaceId, id, ticketId, { type: 'human', id: uid });
   return { channelId: id, messages: await listMessages(db, { workspaceId, channelId: id }) };
 }
 
-module.exports = { dmId, ticketChannel, parseMentions, postMessage, listMessages, humanPost, humanList, ensureChannel, assertChannelAccess, dmParticipants };
+module.exports = { dmId, ticketChannel, ticketIdFromChannel, parseMentions, postMessage, listMessages, humanPost, humanList, ensureChannel, assertChannelAccess, assertTicketChannelAccess, dmParticipants };
