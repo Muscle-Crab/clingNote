@@ -42,6 +42,8 @@ const TOOLS = [
   { name: 'ack_inbox', description: 'Acknowledge one inbox event by stable event id.', inputSchema: { type: 'object', properties: { eventId: { type: 'string' } }, required: ['eventId'] } },
   { name: 'checkpoint', description: 'Save progress without releasing the ticket.', inputSchema: { type: 'object', properties: { ticketId: { type: 'string' }, leaseId: { type: 'string' }, attempt: { type: 'number' }, fencingToken: { type: 'string' }, done: { type: 'string' }, next: { type: 'string' }, lastCommit: { type: 'string' }, openQuestions: { type: 'string' }, branch: { type: 'string' } }, required: ['ticketId', 'leaseId', 'attempt', 'fencingToken', 'done', 'next'] } },
   { name: 'resume_ticket', description: 'Resume the held ticket with checkpoints, comments, reviews, artifacts, and a rotated lease credential.', inputSchema: { type: 'object', properties: { ticketId: { type: 'string' } } } },
+  { name: 'get_project_profile', description: 'Read the project profile: links, default branch, setup and test commands, conventions, and decisions.', inputSchema: { type: 'object', properties: { projectId: { type: 'string' } } } },
+  { name: 'append_project_decision', description: 'Append a project decision with a reason. Bots cannot change project rules.', inputSchema: { type: 'object', properties: { text: { type: 'string' }, reason: { type: 'string' }, projectId: { type: 'string' } }, required: ['text'] } },
 ];
 
 const rpcResult = (id, result) => ({ jsonrpc: '2.0', id, result });
@@ -73,6 +75,8 @@ async function callTool(db, auth, name, args = {}, nowMs = Date.now()) {
   if (name === 'ack_inbox') return botApi.route(db, auth, { method: 'POST', path: `/inbox/${args.eventId}/ack`, body: args, nowMs, headers: {} });
   if (name === 'checkpoint') return botApi.route(db, auth, { method: 'POST', path: '/checkpoint', body: args, nowMs, headers: { 'x-team-lease': args.leaseId, 'x-team-attempt': args.attempt, 'x-team-fencing': args.fencingToken } });
   if (name === 'resume_ticket') return botApi.route(db, auth, { method: 'POST', path: '/resume', body: args, nowMs, headers: {} });
+  if (name === 'get_project_profile') return botApi.route(db, auth, { method: 'GET', path: '/project-profile', query: args, nowMs, headers: {} });
+  if (name === 'append_project_decision') return botApi.route(db, auth, { method: 'POST', path: '/project-profile/decisions', body: args, nowMs, headers: {} });
   throw Object.assign(new Error('Unknown tool'), { status: 404, code: 'UNKNOWN_TOOL' });
 }
 

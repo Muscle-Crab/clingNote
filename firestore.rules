@@ -596,6 +596,9 @@ service cloud.firestore {
       match /projects/{projectId} {
         allow read: if teamHumanMember(workspaceId);
         allow write: if false;
+        match /decisions/{decisionId} {
+          allow read, write: if false;
+        }
       }
       match /tickets/{ticketId} {
         allow get: if teamHumanMember(workspaceId) && teamTicketDataReadable(resource.data);
