@@ -6,6 +6,7 @@ const crypto = require('crypto');
 const P = require('./paths');
 const { DEFAULTS, PRIORITY_RANK } = require('./defaults');
 const { hashToken, newFencingToken, toMs } = require('./tokens');
+const { canAccessTicket } = require('./access');
 const { outboxRecord, writeOutbox, startEventId, expireEventId } = require('./outbox');
 
 const err = (status, code, message, extra) => Object.assign(new Error(message), { status, code, extra });
@@ -261,6 +262,7 @@ function pickFromReady({ ticketId, ticketSnaps, readyDocs, botId, bot, depSnaps 
     const snap = ticketSnaps[ticketId];
     if (!snap || !snap.exists) throw err(404, 'NOT_FOUND', 'Ticket not found');
     const ticket = snap.data();
+    if (!canAccessTicket({ type: 'bot', id: botId }, ticket)) throw err(404, 'NOT_FOUND', 'Ticket not found');
     if (!ticketClaimable(ticket, botId)) throw err(409, 'TICKET_NOT_CLAIMABLE', 'Ticket is not claimable');
     if (!roleCardAllows(bot.roleCard, ticket)) throw err(403, 'NOT_ELIGIBLE', 'Ticket is outside this bot role card');
     if (!depsOk(ticket, depSnaps)) throw err(409, 'TICKET_BLOCKED', 'Ticket dependencies are not done');
@@ -269,6 +271,7 @@ function pickFromReady({ ticketId, ticketSnaps, readyDocs, botId, bot, depSnaps 
   const candidates = [];
   readyDocs.forEach((doc) => {
     const data = doc.data();
+    if (!canAccessTicket({ type: 'bot', id: botId }, data)) return;
     if (!ticketClaimable(data, botId)) return;
     if (!roleCardAllows(bot.roleCard, data)) return;
     if (!depsOk(data, depSnaps)) return;
@@ -472,6 +475,9 @@ async function releaseLease(db, { workspaceId, botId, leaseId, attempt, fencingT
     const statusSnap = await tx.get(db.doc(P.botStatus(workspaceId, botId)));
     const status = statusSnap.data();
     const ticketSnap = await tx.get(db.doc(P.ticket(workspaceId, status.activeTicketId)));
+    if (ticketSnap.exists && !canAccessTicket({ type: 'bot', id: botId }, ticketSnap.data())) {
+      throw err(404, 'NOT_FOUND', 'Ticket not found');
+    }
     const wsSnap = await tx.get(db.doc(P.workspace(workspaceId)));
     const poolSnap = await tx.get(db.doc(P.pool(workspaceId, status.accountId)));
     const pools = { [status.accountId]: { id: status.accountId, ref: poolSnap.ref, data: poolSnap.exists ? poolSnap.data() : { activeCount: 1, idleBotIds: [] } } };

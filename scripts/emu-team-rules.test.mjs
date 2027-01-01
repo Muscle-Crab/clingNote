@@ -162,6 +162,27 @@ await step('personal tickets and imports are readable only by their owner', asyn
   await assertFails(getDoc(doc(ownerDb, 'botWorkspaces', WS, 'imports', 'imp-member')));
   await assertFails(getDoc(doc(outsiderDb, 'botWorkspaces', WS, 'tickets', 'p-owner')));
   await assertFails(getDoc(doc(outsiderDb, 'botWorkspaces', WS, 'imports', 'imp-owner')));
+
+  await db.doc(`botWorkspaces/${WS}/channels/ticket_p-owner`).set({ id: 'ticket_p-owner', kind: 'ticket', ticketId: 'p-owner' });
+  await db.doc(`botWorkspaces/${WS}/channels/ticket_p-owner/messages/m1`).set({ text: 'private comment', authorId: OWNER });
+  await db.doc(`botWorkspaces/${WS}/channels/ticket_t1`).set({ id: 'ticket_t1', kind: 'ticket', ticketId: 't1' });
+  await db.doc(`botWorkspaces/${WS}/channels/ticket_t1/messages/m1`).set({ text: 'public comment', authorId: OWNER });
+  await db.doc(`botWorkspaces/${WS}/prs/personal-pr`).set({ ticketId: 'p-owner', repo: 'Muscle-Crab/clingNote', number: 99 });
+  await db.doc(`botWorkspaces/${WS}/prs/public-pr`).set({ ticketId: 't1', repo: 'Muscle-Crab/clingNote', number: 98 });
+  await db.doc(`botWorkspaces/${WS}/leases/lease-personal`).set({ ticketId: 'p-owner', botId: 'bot_crabby', status: 'active' });
+  await db.doc(`botWorkspaces/${WS}/audit/audit-personal`).set({ ticketId: 'p-owner', action: 'ticket.update' });
+
+  await assertSucceeds(getDoc(doc(ownerDb, 'botWorkspaces', WS, 'channels', 'ticket_p-owner')));
+  await assertSucceeds(getDoc(doc(ownerDb, 'botWorkspaces', WS, 'channels', 'ticket_p-owner', 'messages', 'm1')));
+  await assertSucceeds(getDoc(doc(memberDb, 'botWorkspaces', WS, 'channels', 'ticket_t1', 'messages', 'm1')));
+  await assertFails(getDoc(doc(memberDb, 'botWorkspaces', WS, 'channels', 'ticket_p-owner')));
+  await assertFails(getDoc(doc(memberDb, 'botWorkspaces', WS, 'channels', 'ticket_p-owner', 'messages', 'm1')));
+  await assertSucceeds(getDoc(doc(ownerDb, 'botWorkspaces', WS, 'prs', 'personal-pr')));
+  await assertFails(getDoc(doc(memberDb, 'botWorkspaces', WS, 'prs', 'personal-pr')));
+  await assertSucceeds(getDoc(doc(memberDb, 'botWorkspaces', WS, 'prs', 'public-pr')));
+  await assertFails(getDoc(doc(memberDb, 'botWorkspaces', WS, 'leases', 'lease-personal')));
+  await assertFails(getDoc(doc(memberDb, 'botWorkspaces', WS, 'audit', 'audit-personal')));
+  await assertSucceeds(getDoc(doc(ownerDb, 'botWorkspaces', WS, 'leases', 'lease-personal')));
 });
 
 await step('personal ClingNote collections stay owner-only and untouched by Team rules', async () => {

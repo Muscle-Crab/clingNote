@@ -28,4 +28,29 @@ function requireAdmin(member) {
   if (!canAdmin(member)) throw err(403, 'FORBIDDEN', 'Only the owner or an admin can do that');
 }
 
-module.exports = { loadHuman, listUserWorkspaces, canWrite, canAdmin, requireWrite, requireAdmin, HUMAN_WRITE, HUMAN_ADMIN };
+function isPersonalTicket(ticket) {
+  return !!(ticket && (ticket.labels || []).includes('personal'));
+}
+
+function canAccessTicket(caller, ticket) {
+  if (!ticket || !caller || !caller.id) return false;
+  if (!isPersonalTicket(ticket)) return true;
+  if (caller.type === 'bot') return ticket.assigneeBotId === caller.id;
+  return ticket.reporterId === caller.id || ticket.assigneeHumanUid === caller.id;
+}
+
+function assertTicketAccess(caller, ticket) {
+  if (!canAccessTicket(caller, ticket)) throw err(404, 'NOT_FOUND', 'Ticket not found');
+}
+
+async function loadAccessibleTicket(db, workspaceId, ticketId, caller) {
+  const snap = await db.doc(P.ticket(workspaceId, ticketId)).get();
+  if (!snap.exists) throw err(404, 'NOT_FOUND', 'Ticket not found');
+  assertTicketAccess(caller, snap.data());
+  return snap;
+}
+
+module.exports = {
+  loadHuman, listUserWorkspaces, canWrite, canAdmin, requireWrite, requireAdmin, HUMAN_WRITE, HUMAN_ADMIN,
+  isPersonalTicket, canAccessTicket, assertTicketAccess, loadAccessibleTicket,
+};

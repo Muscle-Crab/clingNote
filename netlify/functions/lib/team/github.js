@@ -3,7 +3,7 @@ const crypto = require('crypto');
 const P = require('./paths');
 const { DEFAULTS } = require('./defaults');
 const { writeAudit } = require('./audit');
-const { loadHuman, requireAdmin, requireWrite } = require('./access');
+const { loadHuman, requireAdmin, requireWrite, loadAccessibleTicket } = require('./access');
 
 const err = (status, code, message) => Object.assign(new Error(message), { status, code });
 
@@ -84,12 +84,18 @@ async function saveBotGithubToken(db, { workspaceId, uid, botId, token, repos, n
   return { ok: true, repos: allowed, tokenSet: true };
 }
 
+async function assertPrTicketAccess(db, workspaceId, pr, caller) {
+  if (!pr || !pr.ticketId) return;
+  await loadAccessibleTicket(db, workspaceId, pr.ticketId, caller);
+}
+
 async function linkPullRequest(db, { workspaceId, actor, ticketId, pr, nowMs = Date.now() }) {
-  const ticketSnap = await db.doc(P.ticket(workspaceId, ticketId)).get();
-  if (!ticketSnap.exists) throw err(404, 'NOT_FOUND', 'Ticket not found');
+  await loadAccessibleTicket(db, workspaceId, ticketId, actor);
   await allowedRepo(db, workspaceId, pr.repo);
   const url = safeGithubPrUrl(pr.url, pr.repo, pr.number);
   const prId = `${String(pr.repo).replace('/', '_')}#${pr.number}`;
+  const existing = await db.doc(P.pr(workspaceId, prId)).get();
+  if (existing.exists) await assertPrTicketAccess(db, workspaceId, existing.data(), actor);
   const record = {
     ticketId, repo: pr.repo, number: Number(pr.number), url,
     title: pr.title || '', state: pr.state || 'open', reviewStatus: pr.reviewStatus || 'pending',
@@ -113,11 +119,12 @@ async function fetchGithubPr(repo, number, token, fetchImpl = fetch) {
   return r.json();
 }
 
-async function syncPullRequest(db, { workspaceId, prId, snapshot, botId = null, fetchImpl = fetch, nowMs = Date.now() }) {
+async function syncPullRequest(db, { workspaceId, prId, snapshot, botId = null, caller = null, fetchImpl = fetch, nowMs = Date.now() }) {
   const ref = db.doc(P.pr(workspaceId, prId));
   const snap = await ref.get();
   if (!snap.exists) throw err(404, 'NOT_FOUND', 'PR link not found');
   const current = snap.data();
+  await assertPrTicketAccess(db, workspaceId, current, caller || (botId ? { type: 'bot', id: botId } : null));
   let verified = null;
   if (botId) {
     const tokSnap = await db.doc(P.githubToken(botId)).get();
@@ -147,6 +154,7 @@ async function approveMerge(db, { workspaceId, uid, name, prId, nowMs = Date.now
   const ref = db.doc(P.pr(workspaceId, prId));
   const snap = await ref.get();
   if (!snap.exists) throw err(404, 'NOT_FOUND', 'PR link not found');
+  await assertPrTicketAccess(db, workspaceId, snap.data(), { type: 'human', id: uid });
   await ref.set({ mergeApprovedBy: uid, mergeApprovedAt: new Date(nowMs), updatedAt: new Date(nowMs) }, { merge: true });
   await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: 'pr.merge_ok', detail: { prId }, nowMs });
   return { ok: true, merged: false, reason: 'Merge stays on GitHub until Dalton asks for it' };
@@ -174,6 +182,6 @@ async function requestMerge(db, { workspaceId, prId }) {
 }
 
 module.exports = {
-  classifyRisk, saveBotGithubToken, linkPullRequest, syncPullRequest, approveMerge, canMerge, requestMerge,
+  classifyRisk, saveBotGithubToken, linkPullRequest, syncPullRequest, approveMerge, canMerge, requestMerge, assertPrTicketAccess,
   canonicalPrUrl, safeGithubPrUrl, encryptToken, decryptToken,
 };

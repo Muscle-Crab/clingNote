@@ -141,6 +141,75 @@ await step('another member cannot mutate or declassify a personal ticket', async
   if (ownerPatched.goal !== 'Call before noon') throw new Error('owner could not update own personal ticket');
 });
 
+await step('ticket channel access cannot be bypassed by pairing channelId with another ticketId', async () => {
+  const ownerList = await dispatch(db, owner, { action: 'listPersonal', workspaceId, today: '2027-01-01' });
+  const mine = ownerList.backlog.find((t) => t.title === 'Call pharmacy');
+  const other = { uid: 'ZZPEROther', email: 'other@example.test', name: 'Other' };
+  await db.doc(`botWorkspaces/${workspaceId}/members/ZZPEROther`).set({ role: 'member' }, { merge: true });
+  await dispatch(db, owner, { action: 'postMessage', workspaceId, ticketId: mine.id, text: 'Owner only comment' });
+  const board = await dispatch(db, owner, { action: 'board', workspaceId });
+  const publicTicket = board.tickets.find((t) => t.title === 'Public work') || board.tickets[0];
+  const channelId = `ticket_${mine.id}`;
+  try {
+    await dispatch(db, other, { action: 'listMessages', workspaceId, channelId, ticketId: publicTicket.id });
+    throw new Error('expected mismatch or NOT_FOUND');
+  } catch (e) {
+    if (e.code !== 'CHANNEL_MISMATCH' && e.code !== 'NOT_FOUND') throw e;
+  }
+  try {
+    await dispatch(db, other, { action: 'postMessage', workspaceId, channelId, ticketId: publicTicket.id, text: 'spy' });
+    throw new Error('expected mismatch or NOT_FOUND');
+  } catch (e) {
+    if (e.code !== 'CHANNEL_MISMATCH' && e.code !== 'NOT_FOUND') throw e;
+  }
+  try {
+    await dispatch(db, other, { action: 'listMessages', workspaceId, channelId });
+    throw new Error('expected NOT_FOUND');
+  } catch (e) {
+    if (e.code !== 'NOT_FOUND') throw e;
+  }
+  const listed = await dispatch(db, owner, { action: 'listMessages', workspaceId, channelId });
+  if (!listed.messages.some((m) => m.text === 'Owner only comment')) throw new Error('owner could not read personal ticket comments');
+});
+
+await step('linking or syncing a PR cannot move or read another member personal ticket PR', async () => {
+  const ownerList = await dispatch(db, owner, { action: 'listPersonal', workspaceId, today: '2027-01-01' });
+  const mine = ownerList.backlog.find((t) => t.title === 'Call pharmacy');
+  const other = { uid: 'ZZPEROther', email: 'other@example.test', name: 'Other' };
+  await db.doc(`botWorkspaces/${workspaceId}/members/ZZPEROther`).set({ role: 'member' }, { merge: true });
+  const linked = await dispatch(db, owner, {
+    action: 'linkPr', workspaceId, ticketId: mine.id,
+    pr: { repo: 'Muscle-Crab/clingNote', number: 31, title: 'Personal PR' },
+  });
+  const board = await dispatch(db, owner, { action: 'board', workspaceId });
+  const publicTicket = board.tickets.find((t) => t.title === 'Public work') || board.tickets[0];
+  try {
+    await dispatch(db, other, {
+      action: 'linkPr', workspaceId, ticketId: publicTicket.id,
+      pr: { repo: 'Muscle-Crab/clingNote', number: 31, title: 'Hijack' },
+    });
+    throw new Error('expected NOT_FOUND');
+  } catch (e) {
+    if (e.code !== 'NOT_FOUND') throw e;
+  }
+  const stored = (await db.doc(`botWorkspaces/${workspaceId}/prs/${linked.prId}`).get()).data();
+  if (stored.ticketId !== mine.id) throw new Error('personal PR record was moved');
+  const issued = await dispatch(db, owner, { action: 'issueKey', workspaceId, botId: 'bot_crabby' });
+  const auth = await botApi.authenticate(db, issued.token);
+  try {
+    await botApi.route(db, auth, { method: 'POST', path: '/prs/sync', body: { prId: linked.prId, snapshot: { reviewStatus: 'approved' } }, headers: {} });
+    throw new Error('expected NOT_FOUND');
+  } catch (e) {
+    if (e.code !== 'NOT_FOUND') throw e;
+  }
+  try {
+    await dispatch(db, other, { action: 'approvePrMerge', workspaceId, prId: linked.prId });
+    throw new Error('expected FORBIDDEN');
+  } catch (e) {
+    if (e.code !== 'FORBIDDEN') throw e;
+  }
+});
+
 await step('bots cannot read personal tickets unless assigned to them', async () => {
   const issued = await dispatch(db, owner, { action: 'issueKey', workspaceId, botId: 'bot_crabby' });
   const auth = await botApi.authenticate(db, issued.token);
@@ -168,6 +237,26 @@ await step('bots cannot read personal tickets unless assigned to them', async ()
   await deniedBot({ method: 'POST', path: `/tickets/${mine.id}/stuck`, body: { reason: 'nope' } });
   await deniedBot({ method: 'POST', path: `/tickets/${mine.id}/pr`, body: { repo: 'Muscle-Crab/clingNote', number: 22 } });
   await deniedBot({ method: 'POST', path: '/messages', body: { ticketId: mine.id, text: 'bot spy' } });
+  const board = await dispatch(db, owner, { action: 'board', workspaceId });
+  const publicTicket = board.tickets[0];
+  try {
+    await botApi.route(db, auth, {
+      method: 'GET', path: '/messages',
+      query: { channelId: `ticket_${mine.id}`, ticketId: publicTicket.id }, headers: {},
+    });
+    throw new Error('expected mismatch or NOT_FOUND');
+  } catch (e) {
+    if (e.code !== 'CHANNEL_MISMATCH' && e.code !== 'NOT_FOUND') throw e;
+  }
+  try {
+    await botApi.route(db, auth, {
+      method: 'POST', path: '/messages',
+      body: { channelId: `ticket_${mine.id}`, ticketId: publicTicket.id, text: 'bot spy channel' }, headers: {},
+    });
+    throw new Error('expected mismatch or NOT_FOUND');
+  } catch (e) {
+    if (e.code !== 'CHANNEL_MISMATCH' && e.code !== 'NOT_FOUND') throw e;
+  }
   const afterBot = (await db.doc(`botWorkspaces/${workspaceId}/tickets/${mine.id}`).get()).data();
   if (!(afterBot.labels || []).includes('personal') || afterBot.assigneeBotId) throw new Error('bot mutated a hidden personal ticket');
 });
