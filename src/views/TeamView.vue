@@ -22,11 +22,11 @@
             <button type="button" class="tm-mini" :data-test="'bot-play-' + bot.id" :disabled="busy || demo" @click="play(bot.id)">Play</button>
             <button type="button" class="tm-mini" :data-test="'bot-pause-' + bot.id" :disabled="busy || demo" @click="pause(bot.id)">Pause</button>
             <button type="button" class="tm-mini" :data-test="'bot-stop-' + bot.id" :disabled="busy || demo" @click="stop(bot.id)">Stop</button>
-            <button v-if="isOwner" type="button" class="tm-mini" :data-test="'bot-key-' + bot.id" :disabled="busy || demo" @click="issueBotKey(bot.id)">Key</button>
-            <button v-if="isOwner" type="button" class="tm-mini" :data-test="'bot-rotate-' + bot.id" :disabled="busy || demo" @click="rotateBotKey(bot.id)">Rotate</button>
-            <button v-if="isOwner" type="button" class="tm-mini" :data-test="'bot-revoke-' + bot.id" :disabled="busy || demo" @click="revokeBotKey(bot.id)">Revoke</button>
+            <button v-if="canManageKeys" type="button" class="tm-mini" :data-test="'bot-key-' + bot.id" :disabled="busy || demo" @click="issueBotKey(bot.id)">Key</button>
+            <button v-if="canManageKeys" type="button" class="tm-mini" :data-test="'bot-rotate-' + bot.id" :disabled="busy || demo" @click="rotateBotKey(bot.id)">Rotate</button>
+            <button v-if="canManageKeys" type="button" class="tm-mini" :data-test="'bot-revoke-' + bot.id" :disabled="busy || demo" @click="revokeBotKey(bot.id)">Revoke</button>
           </span>
-          <span v-if="isOwner" class="tm-scopes">
+          <span v-if="canManageKeys" class="tm-scopes">
             <label><input type="checkbox" :checked="hasScope(bot.member, 'work')" :data-test="'bot-scope-work-' + bot.id" :disabled="busy || demo" @change="toggleScope(bot, 'work', $event.target.checked)" /> work</label>
             <label><input type="checkbox" :checked="hasScope(bot.member, 'review')" :data-test="'bot-scope-review-' + bot.id" :disabled="busy || demo" @change="toggleScope(bot, 'review', $event.target.checked)" /> review</label>
           </span>
@@ -182,6 +182,7 @@ const form = reactive({ title: '', description: '', goal: '', acceptance: '', ou
 const shapes = SHAPES;
 const colors = COLORS;
 const isOwner = computed(() => board.value.me && board.value.me.role === 'owner');
+const canManageKeys = computed(() => board.value.me && (board.value.me.role === 'owner' || board.value.me.role === 'admin'));
 const lightTheme = ref(typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme') === 'light');
 const pilotRepo = ref('Muscle-Crab/clingNote');
 const chatOpen = ref(false);
@@ -204,7 +205,6 @@ const columns = [
 ];
 
 const issuedKey = ref(null);
-const isOwner = computed(() => board.value.me && (board.value.me.role === 'owner' || board.value.me.role === 'admin'));
 const botRows = computed(() => (board.value.members || []).filter((m) => m.type === 'bot').map((m) => {
   const st = (board.value.bots || []).find((b) => b.id === m.id) || {};
   const stateLabel = st.paused ? 'Paused' : (st.state || 'idle');
