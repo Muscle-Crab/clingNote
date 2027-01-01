@@ -52,7 +52,8 @@ async function extractTasksFromImage({ imageBase64, mimeType, env = process.env,
   if (!photoImportEnabled(env)) {
     throw err(409, 'PHOTO_IMPORT_UNAVAILABLE', 'Photo import needs OPENAI_API_KEY or GEMINI_API_KEY. Paste the notes as text instead.');
   }
-  const mime = PHOTO_TYPES.has(mimeType) ? mimeType : 'image/jpeg';
+  if (!PHOTO_TYPES.has(mimeType)) throw err(400, 'BAD_REQUEST', 'Photo type must be jpeg, png, webp, or gif');
+  const mime = mimeType;
   const raw = String(imageBase64 || '').replace(/^data:[^;]+;base64,/, '');
   if (!raw || raw.length > 2_000_000) throw err(400, 'BAD_REQUEST', 'Photo is missing or too large');
   const prompt = 'Extract to-do tasks from this photo or screenshot of notes. Return only a JSON array of objects with a title field. No dates.';
