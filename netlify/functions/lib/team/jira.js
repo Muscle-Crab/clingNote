@@ -363,6 +363,10 @@ async function handoffToBot(db, { workspaceId, botId, toBotId, ticketId, nowMs =
   await db.doc(P.ticket(workspaceId, ticketId)).set({
     status: 'ready', preferredBotId: toBotId, assigneeBotId: null, updatedAt: new Date(nowMs),
   }, { merge: true });
+  try {
+    const wake = require('./wake');
+    await wake.notifyAssignment(db, { workspaceId, botId: toBotId, ticketId, nowMs });
+  } catch (e) { /* wake stays best-effort */ }
   return { toBotId };
 }
 

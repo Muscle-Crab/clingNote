@@ -8,6 +8,7 @@ const COL = {
   oauthClients: 'botOauthClients',
   oauthCodes: 'botOauthCodes',
   webhookSecrets: 'botWebhookSecrets',
+  wakeJobs: 'botWakeJobs',
   leaseSecrets: 'botLeaseSecrets',
   idempotency: 'botIdempotency',
   outbox: 'botOutbox',
