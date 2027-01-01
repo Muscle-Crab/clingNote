@@ -5,6 +5,8 @@ const COL = {
   invites: 'botInvites',
   pairings: 'botPairings',
   apiKeys: 'botApiKeys',
+  oauthClients: 'botOauthClients',
+  oauthCodes: 'botOauthCodes',
   webhookSecrets: 'botWebhookSecrets',
   leaseSecrets: 'botLeaseSecrets',
   idempotency: 'botIdempotency',
@@ -40,6 +42,8 @@ const userWorkspace = (uid, w) => `${COL.userWorkspaces}/${uid}/workspaces/${w}`
 const leaseSecret = (leaseId) => `${COL.leaseSecrets}/${leaseId}`;
 const botWorkSecret = (workspaceId, botId) => `botWorkSecrets/${workspaceId}_${botId}`;
 const apiKey = (hash) => `${COL.apiKeys}/${hash}`;
+const oauthClient = (clientId) => `${COL.oauthClients}/${clientId}`;
+const oauthCode = (hash) => `${COL.oauthCodes}/${hash}`;
 const pairing = (hash) => `${COL.pairings}/${hash}`;
 const invite = (hash) => `${COL.invites}/${hash}`;
 const idempotency = (id) => `${COL.idempotency}/${id}`;
@@ -49,6 +53,6 @@ const digest = (id) => `${COL.digests}/${id}`;
 module.exports = {
   COL, workspace, members, member, projects, project, tickets, ticket, handoffs,
   botStatusCol, botStatus, pools, pool, leases, lease, userWorkspace, leaseSecret,
-  apiKey, pairing, invite, idempotency, outbox, digest, auditCol, audit, botWorkSecret,
+  apiKey, oauthClient, oauthCode, pairing, invite, idempotency, outbox, digest, auditCol, audit, botWorkSecret,
   prs, pr, githubToken, channels, channel, messages, reviews, review,
 };

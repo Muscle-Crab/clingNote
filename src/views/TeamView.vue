@@ -9,6 +9,7 @@
       <div class="tm-bots" data-test="team-bots">
         <div v-for="bot in botRows" :key="bot.id" class="tm-bot">
           <AssigneeChip :member="bot.member" :members="board.members" :test-id="'bot-chip-' + bot.id" />
+          <span v-if="bot.accountLabel" class="tm-acct" :data-test="'bot-account-' + bot.id">{{ bot.accountLabel }}</span>
           <span class="tm-bot-state">{{ bot.stateLabel }}</span>
           <span v-if="isOwner" class="tm-look">
             <select :value="bot.member.avatarShape" :data-test="'bot-shape-' + bot.id" :disabled="busy || demo" @change="setLook(bot.id, { avatarShape: $event.target.value })">
@@ -55,6 +56,9 @@
           <input type="checkbox" data-test="team-merge-approval" :checked="mergeApprovalOn" :disabled="busy || demo" @change="saveMergeApproval" />
           Require owner approval before merge
         </label>
+        <label v-if="isOwner" v-for="row in accountLabels" :key="row.id" class="tm-filter tm-filter--repo">{{ row.label }}
+          <input :value="row.label" :data-test="'team-account-label-' + row.id" maxlength="40" @change="renameLabel(row.id, $event.target.value)" />
+        </label>
       </div>
       <div class="tm-board" data-test="team-board">
         <section v-for="col in columns" :key="col.id" class="tm-col" :data-test="'team-col-' + col.id">
@@ -67,6 +71,7 @@
               <em v-if="t.blocked">Blocked</em>
               <em>{{ t.priority }}</em>
               <AssigneeChip :ticket="t" :members="board.members" :test-id="'ticket-chip-' + t.id" />
+              <small v-if="botAccount(t.assigneeBotId)" class="tm-acct" :data-test="'ticket-account-' + t.id">{{ botAccount(t.assigneeBotId) }}</small>
             </span>
           </button>
         </section>
@@ -217,7 +222,7 @@ const issuedKey = ref(null);
 const botRows = computed(() => (board.value.members || []).filter((m) => m.type === 'bot').map((m) => {
   const st = (board.value.bots || []).find((b) => b.id === m.id) || {};
   const stateLabel = st.paused ? 'Paused' : (st.state || 'idle');
-  return { id: m.id, name: m.verifiedName || m.displayName, icon: m.icon || '🤖', stateLabel, member: m };
+  return { id: m.id, name: m.verifiedName || m.displayName, icon: m.icon || '🤖', stateLabel, member: m, accountLabel: m.accountLabel || '' };
 }));
 const hasScope = (member, scope) => ((member && (member.scopesCeiling || member.scopes)) || ['work', 'review']).includes(scope);
 const prHref = (pr) => {
@@ -227,6 +232,11 @@ const prHref = (pr) => {
   const expected = `https://github.com/${repo}/pull/${n}`;
   return pr.url === expected ? expected : '';
 };
+const botAccount = (id) => {
+  const m = (board.value.members || []).find((x) => x.id === id);
+  return m ? (m.accountLabel || '') : '';
+};
+const accountLabels = computed(() => (board.value.workspace && board.value.workspace.accountLabels) || []);
 const ticketsIn = (status) => (board.value.tickets || []).filter((t) => {
   if (t.status !== status) return false;
   if (filter.value === 'important') return !!t.important;
@@ -262,6 +272,7 @@ const mergeApprovalOn = computed(() => {
   return value === true || value === 'always' || value === 'on' || value === 'required';
 });
 const saveMergeApproval = (event) => run(() => teamApi('setMergeApproval', { workspaceId: workspaceId.value, mergeApproval: !!event.target.checked }));
+const renameLabel = (accountId, label) => run(() => teamApi('renameAccountLabel', { workspaceId: workspaceId.value, accountId, label }));
 const openMessages = async (channelId, toId) => {
   chatOpen.value = true;
   chatChannel.value = channelId || '';
@@ -406,6 +417,7 @@ onMounted(() => {
 .tm :deep(.chip--blue) { background: #1C2C48; color: #C5D8F8; border-color: #3D7EDB; }
 .tm :deep(.chip--purple) { background: #2A2444; color: #D8CCF6; border-color: #8B6AD6; }
 .tm :deep(.chip--pink) { background: #3A2430; color: #F6C6DA; border-color: #E07AA8; }
+.tm-acct { color: #8791A5; font-size: 11px; }
 .tm-bot-state { color: #8791A5; font-size: 12px; flex: 1; }
 .tm-bot-acts { display: flex; gap: 4px; flex-wrap: wrap; }
 .tm-scopes { display: flex; gap: 8px; font-size: 12px; color: #A9B4CC; }

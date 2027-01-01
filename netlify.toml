@@ -5,6 +5,37 @@ functions = "netlify/functions"
 [build.environment]
 NODE_VERSION = "20"
 
+# OAuth discovery and token endpoints. Must precede the SPA fallback.
+[[redirects]]
+from = "/.well-known/oauth-authorization-server"
+to = "/.netlify/functions/team-oauth?op=as-metadata"
+status = 200
+force = true
+
+[[redirects]]
+from = "/.well-known/oauth-protected-resource"
+to = "/.netlify/functions/team-oauth?op=resource-metadata"
+status = 200
+force = true
+
+[[redirects]]
+from = "/oauth/register"
+to = "/.netlify/functions/team-oauth?op=register"
+status = 200
+force = true
+
+[[redirects]]
+from = "/oauth/token"
+to = "/.netlify/functions/team-oauth?op=token"
+status = 200
+force = true
+
+[[redirects]]
+from = "/mcp"
+to = "/.netlify/functions/team-mcp"
+status = 200
+force = true
+
 # Firebase Authentication helper on the app's own origin. Must precede the SPA fallback.
 [[redirects]]
 from = "/__/auth/*"
@@ -97,6 +128,10 @@ included_files = ["netlify/functions/lib/**"]
 external_node_modules = ["firebase-admin", "@opentelemetry/api"]
 
 [functions."team-mcp"]
+included_files = ["netlify/functions/lib/**"]
+external_node_modules = ["firebase-admin", "@opentelemetry/api"]
+
+[functions."team-oauth"]
 included_files = ["netlify/functions/lib/**"]
 external_node_modules = ["firebase-admin", "@opentelemetry/api"]
 

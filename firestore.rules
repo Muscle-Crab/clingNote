@@ -668,6 +668,10 @@ service cloud.firestore {
     match /botInvites/{hash} { allow read, write: if false; }
     match /botPairings/{hash} { allow read, write: if false; }
     match /botApiKeys/{hash} { allow read, write: if false; }
+    match /botOauthClients/{clientId} { allow read, write: if false; }
+    match /botOauthCodes/{hash} { allow read, write: if false; }
+    match /botOauthRegisterLimits/{id} { allow read, write: if false; }
+    match /botAccountIdentities/{id} { allow read, write: if false; }
     match /botWebhookSecrets/{botId} { allow read, write: if false; }
     match /botLeaseSecrets/{leaseId} { allow read, write: if false; }
     match /botIdempotency/{id} { allow read, write: if false; }
