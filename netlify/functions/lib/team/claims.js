@@ -453,14 +453,24 @@ async function claimInternal(db, opts) {
   return result;
 }
 
-async function claimNext(db, opts) { return claimInternal(db, { ...opts, ticketId: null }); }
+async function wakeAssigned(db, opts, result) {
+  try {
+    const wake = require('./wake');
+    await wake.notifyAssignment(db, {
+      workspaceId: opts.workspaceId, botId: opts.botId, ticketId: result && result.ticketId, nowMs: opts.nowMs || Date.now(),
+    });
+  } catch (e) { /* wake stays best-effort so a down bot URL cannot undo a claim */ }
+  return result;
+}
+
+async function claimNext(db, opts) { return wakeAssigned(db, opts, await claimInternal(db, { ...opts, ticketId: null })); }
 async function claimTicket(db, opts) {
   if (!opts.ticketId) throw err(400, 'BAD_REQUEST', 'ticketId required');
-  return claimInternal(db, opts);
+  return wakeAssigned(db, opts, await claimInternal(db, opts));
 }
 async function assignTicket(db, opts) {
   if (!opts.ticketId || !opts.assignedBy) throw err(400, 'BAD_REQUEST', 'ticketId and assignedBy required');
-  return claimInternal(db, { ...opts, balanceOverride: !!opts.balanceOverride });
+  return wakeAssigned(db, opts, await claimInternal(db, { ...opts, balanceOverride: !!opts.balanceOverride }));
 }
 
 async function reassignLiveTicket(db, { workspaceId, ticketId, botId, assignedBy, nowMs = Date.now() }) {
@@ -550,7 +560,7 @@ async function reassignLiveTicket(db, { workspaceId, ticketId, botId, assignedBy
       ticketId, key: ticket.key, attempt: attemptNumber, leaseId, fencingToken,
       branch, leaseExpiresAt: expiresAt.toISOString(), leaseMaxUntil: maxUntil.toISOString(),
     };
-  });
+  }).then((result) => wakeAssigned(db, { workspaceId, botId, nowMs }, result));
 }
 
 async function heartbeat(db, { workspaceId, botId, leaseId, attempt, fencingToken, nowMs = Date.now() }) {
