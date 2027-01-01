@@ -97,6 +97,8 @@ Each bot record stores `avatarShape` and `avatarColor`. Defaults: Nori circle/bl
 
 Owner activity: `listActivity` is owner-only. It returns audit events in time order and drops personal tickets and DMs. The ticket detail sheet shows that history. `/team` refreshes while the page is visible. Submit-for-review notifications say the bot submitted the ticket for review, and review requested/result events notify the owner. Push links use `TEAM_APP_URL` (default `https://clingnote.netlify.app`) plus `/team`. Delivery stays off unless `TEAM_NOTIFY_SEND=1`.
 
+Board moves are owner-only. Dragging a Ready or Backlog ticket into In Progress starts it on the preassigned bot, or on an idle bot in the least-loaded account, through the claim transaction. If every bot is busy, the ticket returns to Ready flagged `Next up, all bots busy` and a wake event is not required until a bot is free. A successful start writes a bot wake event to the outbox.
+
 Account deletion: deleting the owner archives the workspace, releases bot claims, deletes bot keys, removes private screenshots, and anonymizes the owner membership and activity. Deleting a member disables and anonymizes that membership and their activity, and leaves the workspace in place.
 
 Owner Home: `ownerHome` is owner-only. Home keeps the day picker, lock card, progress, and today's tasks, and adds each bot's ticket and status, reviews and test results, screenshots, PRs, and activity. Non-owner Home stays unchanged.
