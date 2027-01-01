@@ -165,10 +165,17 @@ const routes = [
     component: () => import('../views/TeamView.vue'),
     meta: { requiresAuth: true }
   },
+  {
+    path: '/oauth/authorize',
+    name: 'oauth-authorize',
+    component: () => import('../views/BotAuthorizeView.vue'),
+    meta: { requiresAuth: true, bare: true }
+  },
   ...(process.env.NODE_ENV === 'development' ? [
     { path: '/__mock/pals', component: () => import('../views/PalsMockView.vue'), meta: { bare: false } },
     { path: '/__mock/team', name: 'team-mock', component: () => import('../views/TeamView.vue'), meta: { bare: false } },
     { path: '/__mock/team-labels', name: 'team-labels-mock', component: () => import('../views/TeamLabelsMockView.vue'), meta: { bare: true } },
+    { path: '/__mock/oauth-authorize', name: 'oauth-authorize-mock', component: () => import('../views/BotAuthorizeView.vue'), meta: { bare: true } },
   ] : []),
   {
     path: '/:pathMatch(.*)*',

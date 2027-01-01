@@ -29,6 +29,11 @@ assert.ok(fs.readFileSync(new URL('../src/utils/teamDemo.js', import.meta.url), 
 assert.ok(!fs.readFileSync(new URL('../src/utils/teamDemo.js', import.meta.url), 'utf8').includes('General'));
 assert.ok(nav.includes('data-test="nav-team"') && nav.includes('teamVisible'));
 assert.ok(router.includes("path: '/team'"));
+assert.ok(router.includes("path: '/oauth/authorize'"));
+const authorize = fs.readFileSync(new URL('../src/views/BotAuthorizeView.vue', import.meta.url), 'utf8');
+assert.ok(authorize.includes('Sign in with ClingNote'));
+assert.ok(authorize.includes('Authorize') && authorize.includes('Deny'));
+assert.ok(authorize.includes('Connected, you can close this.'));
 assert.ok(!router.includes("demo === '1'"), 'demo query must not skip auth');
 assert.ok(router.includes("requiresAuth && !currentUser"));
 assert.ok(!nav.includes('Team board') || true);
