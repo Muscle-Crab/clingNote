@@ -28,6 +28,26 @@ function ownsPersonal(ticket, uid) {
   return ticket.reporterId === uid || ticket.assigneeHumanUid === uid;
 }
 
+function isPersonal(ticket) {
+  return !!(ticket && (ticket.labels || []).includes('personal'));
+}
+
+function assertHumanTicketAccess(ticket, uid) {
+  if (isPersonal(ticket) && !ownsPersonal(ticket, uid)) {
+    throw err(404, 'NOT_FOUND', 'Ticket not found');
+  }
+}
+
+function assertPersonalLabelChange(ticket, uid, nextLabels) {
+  if (!Array.isArray(nextLabels)) throw err(400, 'BAD_REQUEST', 'labels must be an array');
+  const wasPersonal = isPersonal(ticket);
+  const nowPersonal = nextLabels.includes('personal');
+  if (wasPersonal === nowPersonal) return nextLabels;
+  const allowed = wasPersonal ? ownsPersonal(ticket, uid) : ticket.reporterId === uid;
+  if (!allowed) throw err(404, 'NOT_FOUND', 'Ticket not found');
+  return nextLabels;
+}
+
 async function listPersonal(db, { workspaceId, uid, today }) {
   await loadHuman(db, workspaceId, uid);
   const snap = await db.collection(P.tickets(workspaceId)).get();
@@ -89,4 +109,7 @@ async function acceptImport(db, { workspaceId, uid, name, importId, accepted, no
   return { created: created.map((c) => c.ticketId), bucket: 'backlog' };
 }
 
-module.exports = { bucketOf, extractTasksFromText, listPersonal, createPersonal, importDraft, acceptImport, ownsPersonal };
+module.exports = {
+  bucketOf, extractTasksFromText, listPersonal, createPersonal, importDraft, acceptImport,
+  ownsPersonal, isPersonal, assertHumanTicketAccess, assertPersonalLabelChange,
+};
