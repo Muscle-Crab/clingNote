@@ -33,11 +33,18 @@ await botApi.route(db, crabby, {
   headers: { 'idempotency-key': 'home-claim' },
 });
 
-await step('owner Home view includes bots and activity', async () => {
+await step('owner Home view includes bots, activity, and ticket screenshots', async () => {
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const attached = await dispatch(db, owner, {
+    action: 'attachScreenshot', workspaceId, ticketId: created.ticketId,
+    dataBase64: png, contentType: 'image/png', name: 'home-shot.png',
+  });
   const home = await dispatch(db, owner, { action: 'ownerHome', workspaceId });
   const crabbyRow = home.bots.find((b) => b.id === 'bot_crabby');
   if (!crabbyRow || !crabbyRow.ticket || crabbyRow.ticket.id !== created.ticketId) throw new Error('crabby ticket missing');
   if (!home.activity.some((e) => e.ticketId === created.ticketId)) throw new Error('activity missing');
+  const shot = (home.screenshots || []).find((file) => file.attachmentId === attached.attachment.attachmentId);
+  if (!shot || shot.ticketId !== created.ticketId || shot.contentType !== 'image/png') throw new Error('screenshot missing from owner Home');
 });
 
 await step('members, outsiders, and bots cannot read the owner Home view', async () => {

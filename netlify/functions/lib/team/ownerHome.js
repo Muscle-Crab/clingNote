@@ -54,15 +54,15 @@ async function ownerHome(db, { workspaceId, uid }) {
         reviewRound: ticket.reviewRound || 0,
       });
     }
-    const files = attachments && attachments.listAttachments
-      ? await attachments.listAttachments(db, { workspaceId, ticketId: ticket.id, caller: { type: 'human', id: uid } })
-      : [];
-    files.slice(0, 3).forEach((file) => {
+    const listed = attachments && attachments.listScreenshots
+      ? await attachments.listScreenshots(db, { workspaceId, ticketId: ticket.id, caller: { type: 'human', id: uid } })
+      : { attachments: [] };
+    (listed.attachments || []).slice(0, 3).forEach((file) => {
       screenshots.push({
         ticketId: ticket.id,
         key: ticket.key,
-        attachmentId: file.id,
-        name: file.name || file.id,
+        attachmentId: file.attachmentId,
+        name: file.name || file.attachmentId,
         contentType: file.contentType || 'image/png',
       });
     });
