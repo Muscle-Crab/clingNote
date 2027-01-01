@@ -22,20 +22,24 @@ async function clearEmergencyStart(db, uid, nowMs = Date.now()) {
 }
 
 async function bumpLockVersions(db, uid, { selection = false, lockState = false, nowMs = Date.now() } = {}) {
-  const state = await readLockState(db, uid);
-  const next = {
-    uid,
-    selectionVersion: (Number(state.selectionVersion) || 0) + (selection ? 1 : 0),
-    lockStateVersion: (Number(state.lockStateVersion) || 0) + (lockState ? 1 : 0),
-    emergencyRequestedAt: null,
-    emergencySelectionVersion: null,
-    emergencyLockStateVersion: null,
-    updatedAt: new Date(nowMs),
-  };
-  if (selection) next.selectionChangedAt = nowMs;
-  if (lockState) next.lockStateChangedAt = nowMs;
-  await db.doc(`botTaskLocks/${uid}`).set(next, { merge: true });
-  return next;
+  const ref = db.doc(`botTaskLocks/${uid}`);
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const state = snap.exists ? snap.data() : {};
+    const next = {
+      uid,
+      selectionVersion: (Number(state.selectionVersion) || 0) + (selection ? 1 : 0),
+      lockStateVersion: (Number(state.lockStateVersion) || 0) + (lockState ? 1 : 0),
+      emergencyRequestedAt: null,
+      emergencySelectionVersion: null,
+      emergencyLockStateVersion: null,
+      updatedAt: new Date(nowMs),
+    };
+    if (selection) next.selectionChangedAt = nowMs;
+    if (lockState) next.lockStateChangedAt = nowMs;
+    tx.set(ref, next, { merge: true });
+    return next;
+  });
 }
 
 function emergencyStartCurrent(state, nowMs) {
@@ -179,7 +183,15 @@ async function emergencyUnlock(db, { workspaceId, uid, nowMs = Date.now() }) {
     throw err(409, 'WAIT_REQUIRED', 'Wait before emergency unlock');
   }
   const until = nowMs + 12 * 3600 * 1000;
-  await ref.set({ uid, workspaceId, emergencyUntil: until, emergencyRequestedAt: null, updatedAt: new Date(nowMs) }, { merge: true });
+  await db.runTransaction(async (tx) => {
+    const freshSnap = await tx.get(ref);
+    const fresh = freshSnap.exists ? freshSnap.data() : {};
+    if (!emergencyStartCurrent(fresh, nowMs)) throw err(409, 'WAIT_REQUIRED', 'Wait before emergency unlock');
+    if (nowMs - (Number(fresh.emergencyRequestedAt) || 0) < settings.emergencyWaitSec * 1000) {
+      throw err(409, 'WAIT_REQUIRED', 'Wait before emergency unlock');
+    }
+    tx.set(ref, { uid, workspaceId, emergencyUntil: until, emergencyRequestedAt: null, updatedAt: new Date(nowMs) }, { merge: true });
+  });
   return { ok: true, locked: false, emergencyUntil: until };
 }
 
