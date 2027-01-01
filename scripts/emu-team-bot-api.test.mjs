@@ -104,6 +104,8 @@ await step('revoked keys are rejected', async () => {
 await step('MCP lists tools and can read current ticket', async () => {
   const fresh = await dispatch(db, owner, { action: 'issueKey', workspaceId: ws, botId: 'bot_crabby' });
   const freshAuth = await botApi.authenticate(db, fresh.token);
+  const init = await mcp.handleRpc(db, freshAuth, { jsonrpc: '2.0', id: 0, method: 'initialize', params: {} });
+  if (!init.result.instructions || !init.result.instructions.includes('ticket-first')) throw new Error('MCP initialize missing ticket-first instructions');
   const listed = await mcp.handleRpc(db, freshAuth, { jsonrpc: '2.0', id: 1, method: 'tools/list' });
   if (!listed.result.tools.some((t) => t.name === 'get_current_ticket')) throw new Error('MCP missing get_current_ticket');
   const called = await mcp.handleRpc(db, freshAuth, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'get_me', arguments: {} } });
