@@ -7,6 +7,7 @@ const model = require('./model');
 const { writeAudit } = require('./audit');
 const { DEFAULTS } = require('./defaults');
 const github = require('./github');
+const messages = require('./messages');
 
 const err = (status, code, message, extra) => Object.assign(new Error(message), { status, code, extra });
 
@@ -220,6 +221,19 @@ async function route(db, auth, { method, path, query, body, headers, nowMs = Dat
     return github.linkPullRequest(db, {
       workspaceId: auth.workspaceId, ticketId: link[1], pr: body || {}, nowMs,
       actor: { type: 'bot', id: auth.botId, name: auth.bot.displayName },
+    });
+  }
+  if (method === 'GET' && p === '/messages') {
+    requireScope(auth.scopes, 'messages:read');
+    const channelId = (query && query.channelId) || 'general';
+    return { channelId, messages: await messages.listMessages(db, { workspaceId: auth.workspaceId, channelId }) };
+  }
+  if (method === 'POST' && p === '/messages') {
+    requireScope(auth.scopes, 'messages:write');
+    return messages.postMessage(db, {
+      workspaceId: auth.workspaceId, channelId: (body && body.channelId) || 'general',
+      text: body && body.text, attachments: body && body.attachments, ticketId: body && body.ticketId, nowMs,
+      author: { id: auth.botId, type: 'bot', name: auth.bot.displayName },
     });
   }
   if (method === 'POST' && p === '/prs/sync') {
