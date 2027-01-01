@@ -101,6 +101,18 @@ await step('cross-workspace isolation', async () => {
   await assertFails(getDocs(collection(ownerDb, 'botWorkspaces', WS2, 'members')));
 });
 
+await step('DM channels are readable only by the two participants', async () => {
+  const channelId = OWNER < MEMBER ? `dm_${OWNER}_${MEMBER}` : `dm_${MEMBER}_${OWNER}`;
+  await db.doc(`botWorkspaces/${WS}/channels/${channelId}`).set({ id: channelId, kind: 'dm', participants: [OWNER, MEMBER] });
+  await db.doc(`botWorkspaces/${WS}/channels/${channelId}/messages/m1`).set({ text: 'secret', authorId: OWNER });
+  await assertSucceeds(getDoc(doc(ownerDb, 'botWorkspaces', WS, 'channels', channelId, 'messages', 'm1')));
+  await assertSucceeds(getDoc(doc(memberDb, 'botWorkspaces', WS, 'channels', channelId, 'messages', 'm1')));
+  await model.addHumanMember(db, { workspaceId: WS, uid: 'ZZTEAMThird', displayName: 'Third', role: 'member', nowMs: now });
+  const thirdDb = env.authenticatedContext('ZZTEAMThird').firestore();
+  await assertFails(getDoc(doc(thirdDb, 'botWorkspaces', WS, 'channels', channelId)));
+  await assertFails(getDoc(doc(thirdDb, 'botWorkspaces', WS, 'channels', channelId, 'messages', 'm1')));
+});
+
 await step('client writes to Team collections are denied', async () => {
   await assertFails(setDoc(doc(ownerDb, 'botWorkspaces', WS), { name: 'Hacked' }, { merge: true }));
   await assertFails(setDoc(doc(ownerDb, 'botWorkspaces', WS, 'tickets', 't1'), { status: 'done' }, { merge: true }));
