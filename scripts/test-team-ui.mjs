@@ -34,6 +34,8 @@ const authorize = fs.readFileSync(new URL('../src/views/BotAuthorizeView.vue', i
 assert.ok(authorize.includes('Sign in with ClingNote'));
 assert.ok(authorize.includes('Authorize') && authorize.includes('Deny'));
 assert.ok(authorize.includes('Connected, you can close this.'));
+assert.ok(authorize.includes('oauth-account-picker'));
+assert.ok(view.includes('ticket-chip-') && view.includes('renameAccountLabel'));
 assert.ok(!router.includes("demo === '1'"), 'demo query must not skip auth');
 assert.ok(router.includes("requiresAuth && !currentUser"));
 assert.ok(!nav.includes('Team board') || true);

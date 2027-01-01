@@ -1,13 +1,13 @@
 // Fixture board for local screenshots and the development mock route. Never used against production data.
 export const TEAM_DEMO = {
-  workspace: { id: 'demo', name: 'Team', reviewCount: 1, reviewWipLimit: 3, status: 'active', settings: { mergeApproval: false }, pilot: { bots: ['Nori', 'Ad', 'Ian', 'Crabby'], repository: 'Muscle-Crab/clingNote' } },
+  workspace: { id: 'demo', name: 'Team', reviewCount: 1, reviewWipLimit: 3, status: 'active', settings: { mergeApproval: false }, pilot: { bots: ['Nori', 'Ad', 'Ian', 'Crabby'], repository: 'Muscle-Crab/clingNote' }, accountLabels: [{ id: 'acct-label-1', label: 'Account 1' }, { id: 'acct-label-2', label: 'Account 2' }, { id: 'acct-label-3', label: 'Account 3' }] },
   me: { id: 'owner', role: 'owner', displayName: 'Dalton', type: 'human' },
   members: [
     { id: 'owner', type: 'human', displayName: 'Dalton', role: 'owner', icon: null },
-    { id: 'bot_nori', type: 'bot', displayName: 'Nori', verifiedName: 'Nori', icon: null, role: 'worker', accountId: 'acct-grok-1', avatarShape: 'circle', avatarColor: 'blue' },
-    { id: 'bot_ad', type: 'bot', displayName: 'Ad', verifiedName: 'Ad', icon: null, role: 'reviewer', accountId: 'acct-grok-2', avatarShape: 'cloud', avatarColor: 'orange' },
-    { id: 'bot_ian', type: 'bot', displayName: 'Ian', verifiedName: 'Ian', icon: null, role: 'worker', accountId: 'acct-grok-3', avatarShape: 'rounded-square', avatarColor: 'green' },
-    { id: 'bot_crabby', type: 'bot', displayName: 'Crabby', verifiedName: 'Crabby', icon: '🦀', role: 'worker', accountId: 'acct-grok-1', avatarShape: 'star', avatarColor: 'red' },
+    { id: 'bot_nori', type: 'bot', displayName: 'Nori', verifiedName: 'Nori', icon: null, role: 'worker', accountId: 'acct-label-1', accountLabel: 'Account 1', avatarShape: 'circle', avatarColor: 'blue' },
+    { id: 'bot_ad', type: 'bot', displayName: 'Ad', verifiedName: 'Ad', icon: null, role: 'reviewer', accountId: 'acct-label-2', accountLabel: 'Account 2', avatarShape: 'cloud', avatarColor: 'orange' },
+    { id: 'bot_ian', type: 'bot', displayName: 'Ian', verifiedName: 'Ian', icon: null, role: 'worker', accountId: 'acct-label-3', accountLabel: 'Account 3', avatarShape: 'rounded-square', avatarColor: 'green' },
+    { id: 'bot_crabby', type: 'bot', displayName: 'Crabby', verifiedName: 'Crabby', icon: '🦀', role: 'worker', accountId: 'acct-label-1', accountLabel: 'Account 1', avatarShape: 'star', avatarColor: 'red' },
   ],
   bots: [
     { id: 'bot_nori', state: 'idle', paused: false, activeTicketId: null, accountId: 'acct-grok-1' },

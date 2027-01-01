@@ -8,6 +8,7 @@ const tokens = require('./tokens');
 const { writeAudit } = require('./audit');
 const { listUserWorkspaces, loadHuman } = require('./access');
 const { DEFAULT_BOT_SCOPES, normalizeBotScopes } = require('./scopes');
+const accounts = require('./accounts');
 
 const CODE_TTL_MS = 10 * 60 * 1000;
 const CLIENT_NAME_MAX = 40;
@@ -100,11 +101,13 @@ async function registerClient(db, body = {}, nowMs = Date.now()) {
   const clientName = clip(body.client_name, CLIENT_NAME_MAX) || 'Grok Bot';
   const clientId = `cncli_${newId(18)}`;
   const now = new Date(nowMs);
+  const identifier = accounts.identifierFrom(body);
   await db.doc(P.oauthClient(clientId)).set({
     clientId, clientName, redirectUris,
     grantTypes: ['authorization_code'],
     responseTypes: ['code'],
     tokenEndpointAuthMethod: 'none',
+    accountHash: identifier ? accounts.hashIdentifier(identifier) : null,
     createdAt: now, updatedAt: now,
   });
   return {
@@ -148,6 +151,10 @@ async function previewAuthorize(db, { uid, query }) {
   assertPkce({ codeChallenge: query.code_challenge, codeChallengeMethod: query.code_challenge_method });
   const scopes = parseScope(query.scope);
   const botName = clip(query.bot_name || client.clientName, CLIENT_NAME_MAX) || 'Grok Bot';
+  const resolved = await accounts.resolveConnectAccount(db, {
+    workspaceId, client, input: query,
+  });
+  const labels = accounts.publicLabels((await db.doc(P.workspace(workspaceId)).get()).data());
   return {
     workspaceId,
     clientId: client.clientId,
@@ -155,6 +162,10 @@ async function previewAuthorize(db, { uid, query }) {
     scopes,
     redirectUri: query.redirect_uri,
     state: query.state || '',
+    accountLabel: resolved ? resolved.accountLabel : '',
+    accountId: resolved ? resolved.accountId : '',
+    needsAccountPicker: !resolved,
+    accountLabels: labels,
   };
 }
 
@@ -166,16 +177,20 @@ async function findBotByName(db, workspaceId, botName) {
     .find((m) => m.type === 'bot' && m.status === 'active' && String(m.verifiedName || m.displayName || '').toLowerCase() === want) || null;
 }
 
-async function ensureBot(db, { workspaceId, ownerUid, botName, accountId, scopes, nowMs }) {
+async function ensureBot(db, { workspaceId, ownerUid, botName, account, scopes, nowMs }) {
   const existing = await findBotByName(db, workspaceId, botName);
   if (existing) {
     await db.doc(P.member(workspaceId, existing.id)).set({
       verifiedName: existing.verifiedName || botName,
       verified: true,
       oauthLinked: true,
-      accountId: accountId || existing.accountId,
       updatedAt: new Date(nowMs),
     }, { merge: true });
+    if (account && account.accountId) {
+      await accounts.moveBotAccount(db, {
+        workspaceId, botId: existing.id, accountId: account.accountId, accountLabel: account.accountLabel, nowMs,
+      });
+    }
     return { botId: existing.id, created: false, bot: { ...existing, verifiedName: existing.verifiedName || botName } };
   }
   const membersSnap = await db.collection(P.members(workspaceId)).get();
@@ -184,12 +199,13 @@ async function ensureBot(db, { workspaceId, ownerUid, botName, accountId, scopes
   const botId = `bot_${botName.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 24)}_${newId(3).slice(0, 4)}`;
   await model.addBotMember(db, {
     workspaceId, botId, ownerUid, displayName: botName,
-    accountId: accountId || `acct-${botId}`,
+    accountId: (account && account.accountId) || `acct-${botId}`,
     role: scopes.includes('work') ? 'worker' : 'reviewer', nowMs,
   });
   await db.doc(P.member(workspaceId, botId)).set({
     verifiedName: botName, verified: true, oauthLinked: true,
     avatarShape: look.avatarShape, avatarColor: look.avatarColor,
+    accountLabel: (account && account.accountLabel) || null,
     scopes, scopesCeiling: scopes,
   }, { merge: true });
   return { botId, created: true, bot: { displayName: botName, scopesCeiling: scopes, ...look } };
@@ -215,10 +231,15 @@ function redirectWith(redirectUri, params) {
 
 async function approveAuthorize(db, { uid, name, body, nowMs = Date.now() }) {
   const preview = await previewAuthorize(db, { uid, query: body });
-  const accountId = clip(body.account_id || body.accountId, 80) || null;
+  const client = await loadClient(db, body.client_id);
+  const account = await accounts.resolveConnectAccount(db, {
+    workspaceId: preview.workspaceId, client, input: body, nowMs,
+  });
+  if (!account) throw err(400, 'ACCOUNT_REQUIRED', 'Pick an account label');
+  await accounts.rememberClientAccount(db, preview.clientId, account, nowMs);
   const { botId, created, bot } = await ensureBot(db, {
     workspaceId: preview.workspaceId, ownerUid: uid, botName: preview.botName,
-    accountId, scopes: preview.scopes, nowMs,
+    account, scopes: preview.scopes, nowMs,
   });
   const scopes = grantScopes(preview.scopes, bot);
   const code = await issueCode(db, {

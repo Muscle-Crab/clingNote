@@ -56,6 +56,7 @@ async function me(db, auth) {
   return {
     botId: auth.botId,
     name: auth.bot.verifiedName || auth.bot.displayName,
+    accountLabel: auth.bot.accountLabel || null,
     icon: auth.bot.icon || null,
     role: auth.bot.role,
     scopes: auth.scopes,

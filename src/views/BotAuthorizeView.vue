@@ -7,10 +7,17 @@
       <ul class="oa-scopes" data-test="oauth-scopes">
         <li v-for="scope in scopes" :key="scope">{{ scope }}</li>
       </ul>
+      <p v-if="accountLabel && !needsAccountPicker" class="oa-muted" data-test="oauth-account-label">{{ accountLabel }}</p>
+      <label v-if="needsAccountPicker" class="oa-pick">Account
+        <select v-model="pickedAccountId" data-test="oauth-account-picker">
+          <option disabled value="">Pick account</option>
+          <option v-for="row in accountLabels" :key="row.id" :value="row.id">{{ row.label }}</option>
+        </select>
+      </label>
       <p v-if="error" class="oa-err" data-test="oauth-error">{{ error }}</p>
       <p v-if="done" class="oa-done" data-test="oauth-connected">Connected, you can close this.</p>
       <div v-else class="oa-acts">
-        <button type="button" class="oa-btn" data-test="oauth-authorize-btn" :disabled="busy || !ready" @click="approve">Authorize</button>
+        <button type="button" class="oa-btn" data-test="oauth-authorize-btn" :disabled="busy || !ready || (needsAccountPicker && !pickedAccountId)" @click="approve">Authorize</button>
         <button type="button" class="oa-deny" data-test="oauth-deny-btn" :disabled="busy || !ready" @click="deny">Deny</button>
       </div>
     </div>
@@ -30,6 +37,10 @@ const done = ref(false);
 const error = ref('');
 const botName = ref('');
 const scopes = ref(['work', 'review']);
+const accountLabel = ref('');
+const accountLabels = ref([]);
+const needsAccountPicker = ref(false);
+const pickedAccountId = ref('');
 
 const payload = () => ({
   client_id: route.query.client_id,
@@ -41,6 +52,9 @@ const payload = () => ({
   code_challenge_method: route.query.code_challenge_method || 'S256',
   bot_name: route.query.bot_name || '',
   account_id: route.query.account_id || '',
+  account_email: route.query.account_email || '',
+  picked_account_id: pickedAccountId.value || '',
+  account_label: (accountLabels.value.find((row) => row.id === pickedAccountId.value) || {}).label || '',
 });
 
 const oauthApi = async (op, body) => {
@@ -87,6 +101,12 @@ onMounted(async () => {
   if (route.path === '/__mock/oauth-authorize') {
     botName.value = 'Nori';
     scopes.value = ['work', 'review'];
+    needsAccountPicker.value = true;
+    accountLabels.value = [
+      { id: 'acct-label-1', label: 'Account 1' },
+      { id: 'acct-label-2', label: 'Account 2' },
+      { id: 'acct-label-3', label: 'Account 3' },
+    ];
     ready.value = true;
     return;
   }
@@ -94,6 +114,9 @@ onMounted(async () => {
     const preview = await oauthApi('preview', payload());
     botName.value = preview.botName;
     scopes.value = preview.scopes || ['work', 'review'];
+    accountLabel.value = preview.accountLabel || '';
+    accountLabels.value = preview.accountLabels || [];
+    needsAccountPicker.value = !!preview.needsAccountPicker;
     ready.value = true;
   } catch (e) { error.value = e.message; }
 });
@@ -113,4 +136,6 @@ h1 { margin: 0; font-size: 22px; }
 .oa-deny { background: #19224A; color: #E6E9EF; }
 .oa-err { color: #F87171; font-size: 13px; margin: 0; }
 .oa-done { color: #86EFAC; font-size: 15px; font-weight: 700; margin: 0; }
+.oa-pick { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #A9B4CC; }
+.oa-pick select { background: #0C1630; color: #E6E9EF; border: 1px solid #1A2846; border-radius: 8px; min-height: 40px; padding: 6px 8px; }
 </style>

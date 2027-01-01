@@ -69,7 +69,7 @@ await step('owner authorize creates a verified bot with unused blob look and log
     body: {
       client_id: clientId, redirect_uri: redirect, response_type: 'code',
       scope: 'work review', code_challenge: challenge, code_challenge_method: 'S256',
-      bot_name: 'Pixel', state: 'xyz', account_id: 'acct-pixel',
+      bot_name: 'Pixel', state: 'xyz', account_email: 'pixel@example.test',
     },
   });
   if (!approveResult.redirectTo.includes('code=')) throw new Error('missing code redirect');
@@ -78,6 +78,8 @@ await step('owner authorize creates a verified bot with unused blob look and log
   if (!bot.exists || !bot.data().verified) throw new Error('bot not verified');
   if (bot.data().ownerUid !== owner.uid) throw new Error('bot owner mismatch');
   if (!bot.data().avatarShape || !bot.data().avatarColor) throw new Error('avatar look missing');
+  if (bot.data().accountLabel !== 'Account 1') throw new Error('first identifier should become Account 1');
+  if (JSON.stringify(bot.data()).includes('pixel@example.test')) throw new Error('raw email stored on bot');
   const audit = await db.collection(P.auditCol(ws)).get();
   const joined = audit.docs.some((d) => d.data().action === 'bot.joined' && String(d.data().detail && d.data().detail.message).includes('Pixel joined'));
   if (!joined) throw new Error('joined activity missing');
@@ -117,11 +119,67 @@ await step('authorize links an existing pilot bot instead of duplicating it', as
     body: {
       client_id: client.client_id, redirect_uri: redirect, response_type: 'code',
       scope: 'work', code_challenge: challenge, code_challenge_method: 'S256',
-      bot_name: 'Nori',
+      bot_name: 'Nori', picked_account_id: 'acct-label-2',
     },
   });
   if (linked.botId !== 'bot_nori') throw new Error('expected to link bot_nori, got ' + linked.botId);
   if (linked.created) throw new Error('should link, not create');
+});
+
+await step('missing bot_name uses the registered client_name', async () => {
+  const client = await oauth.registerClient(db, { client_name: 'Ada', redirect_uris: [redirect], account_email: 'ada@example.test' });
+  const preview = await oauth.previewAuthorize(db, {
+    uid: owner.uid,
+    query: {
+      client_id: client.client_id, redirect_uri: redirect, response_type: 'code',
+      scope: 'work', code_challenge: challenge, code_challenge_method: 'S256',
+    },
+  });
+  if (preview.botName !== 'Ada') throw new Error('expected client_name Ada, got ' + preview.botName);
+  if (preview.needsAccountPicker) throw new Error('registered account email should skip the picker');
+  if (preview.accountLabel !== 'Account 3') throw new Error('next free label should be Account 3, got ' + preview.accountLabel);
+});
+
+await step('the same account email reuses its label and the board never returns the email', async () => {
+  const client = await oauth.registerClient(db, { client_name: 'Bea', redirect_uris: [redirect] });
+  const approved = await oauth.approveAuthorize(db, {
+    uid: owner.uid, name: owner.name,
+    body: {
+      client_id: client.client_id, redirect_uri: redirect, response_type: 'code',
+      scope: 'work', code_challenge: challenge, code_challenge_method: 'S256',
+      account_email: 'pixel@example.test',
+    },
+  });
+  const bot = await db.doc(P.member(ws, approved.botId)).get();
+  if (bot.data().accountLabel !== 'Account 1') throw new Error('same email should reuse Account 1');
+  const board = await dispatch(db, owner, { action: 'board', workspaceId: ws });
+  const dumped = JSON.stringify(board);
+  if (dumped.includes('pixel@example.test') || dumped.includes('ada@example.test')) throw new Error('board leaked an email');
+  if (!(board.members || []).some((m) => m.accountLabel === 'Account 1')) throw new Error('board missing account label');
+});
+
+await step('no identifier asks for the account picker', async () => {
+  const client = await oauth.registerClient(db, { client_name: 'PickMe', redirect_uris: [redirect] });
+  const preview = await oauth.previewAuthorize(db, {
+    uid: owner.uid,
+    query: {
+      client_id: client.client_id, redirect_uri: redirect, response_type: 'code',
+      scope: 'work', code_challenge: challenge, code_challenge_method: 'S256',
+    },
+  });
+  if (!preview.needsAccountPicker) throw new Error('picker should be required');
+  try {
+    await oauth.approveAuthorize(db, {
+      uid: owner.uid, name: owner.name,
+      body: {
+        client_id: client.client_id, redirect_uri: redirect, response_type: 'code',
+        scope: 'work', code_challenge: challenge, code_challenge_method: 'S256',
+      },
+    });
+    throw new Error('approve without account should fail');
+  } catch (e) {
+    if (e.code !== 'ACCOUNT_REQUIRED') throw e;
+  }
 });
 
 await step('owner revoke still kills OAuth-issued keys', async () => {
