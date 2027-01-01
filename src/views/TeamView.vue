@@ -31,6 +31,10 @@
             <label><input type="checkbox" :checked="hasScope(bot.member, 'work')" :data-test="'bot-scope-work-' + bot.id" :disabled="busy || demo" @change="toggleScope(bot, 'work', $event.target.checked)" /> work</label>
             <label><input type="checkbox" :checked="hasScope(bot.member, 'review')" :data-test="'bot-scope-review-' + bot.id" :disabled="busy || demo" @change="toggleScope(bot, 'review', $event.target.checked)" /> review</label>
           </span>
+          <span v-if="isOwner" class="tm-wake">
+            <input :value="bot.member.wakeUrl || ''" :data-test="'bot-wake-url-' + bot.id" maxlength="240" placeholder="Wake URL" @change="saveWake(bot.id, $event.target.value)" />
+            <button type="button" class="tm-mini" :data-test="'bot-wake-test-' + bot.id" :disabled="busy || demo" @click="testWake(bot.id)">Test wake</button>
+          </span>
         </div>
       </div>
       <p v-if="issuedKey" class="tm-key" data-test="team-issued-key">New key {{ issuedKey.prefix }}… shown once: {{ issuedKey.token }}</p>
@@ -296,6 +300,8 @@ const addTrusted = () => run(async () => {
   trustedDraft.value = '';
 });
 const removeTrusted = (accountId) => run(() => teamApi('removeTrustedAccount', { workspaceId: workspaceId.value, accountId }));
+const saveWake = (botId, wakeUrl) => run(() => teamApi('setWakeUrl', { workspaceId: workspaceId.value, botId, wakeUrl }));
+const testWake = (botId) => run(() => teamApi('testWake', { workspaceId: workspaceId.value, botId }));
 const openMessages = async (channelId, toId) => {
   chatOpen.value = true;
   chatChannel.value = channelId || '';
@@ -444,6 +450,8 @@ onMounted(() => {
 .tm-bot-state { color: #8791A5; font-size: 12px; flex: 1; }
 .tm-bot-acts { display: flex; gap: 4px; flex-wrap: wrap; }
 .tm-scopes { display: flex; gap: 8px; font-size: 12px; color: #A9B4CC; }
+.tm-wake { display: flex; gap: 4px; align-items: center; }
+.tm-wake input { background: #0C1630; color: #E6E9EF; border: 1px solid #1A2846; border-radius: 8px; min-height: 36px; padding: 6px 8px; min-width: 120px; }
 .tm-key { font-size: 12px; color: #FBBF24; word-break: break-all; }
 .tm-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
 .tm-filter { font-size: 12px; color: #8791A5; display: flex; align-items: center; gap: 6px; }

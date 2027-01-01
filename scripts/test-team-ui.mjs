@@ -37,6 +37,7 @@ assert.ok(authorize.includes('Connected, you can close this.'));
 assert.ok(authorize.includes('oauth-account-picker'));
 assert.ok(view.includes('ticket-chip-') && view.includes('renameAccountLabel'));
 assert.ok(view.includes('data-test="team-trusted-account"') && view.includes('addTrustedAccount'));
+assert.ok(view.includes('Test wake') && view.includes('setWakeUrl'));
 assert.ok(!router.includes("demo === '1'"), 'demo query must not skip auth');
 assert.ok(router.includes("requiresAuth && !currentUser"));
 assert.ok(!nav.includes('Team board') || true);

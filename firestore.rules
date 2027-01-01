@@ -673,6 +673,7 @@ service cloud.firestore {
     match /botOauthRegisterLimits/{id} { allow read, write: if false; }
     match /botAccountIdentities/{id} { allow read, write: if false; }
     match /botWebhookSecrets/{botId} { allow read, write: if false; }
+    match /botWakeJobs/{id} { allow read, write: if false; }
     match /botLeaseSecrets/{leaseId} { allow read, write: if false; }
     match /botIdempotency/{id} { allow read, write: if false; }
     match /botOutbox/{id} { allow read, write: if false; }

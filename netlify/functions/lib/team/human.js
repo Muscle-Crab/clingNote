@@ -11,6 +11,7 @@ const { DEFAULTS, PILOT, pilotRepository } = require('./defaults');
 const { DEFAULT_BOT_SCOPES, normalizeBotScopes } = require('./scopes');
 const accounts = require('./accounts');
 const trusted = require('./trusted');
+const wake = require('./wake');
 const github = require('./github');
 const messages = require('./messages');
 const personal = require('./personal');
@@ -541,6 +542,8 @@ async function ownerDashboard(db, ctx) { return jira.ownerDashboard(db, ctx); }
 async function renameAccountLabel(db, ctx) { return accounts.renameAccountLabel(db, ctx); }
 async function addTrustedAccount(db, ctx) { return trusted.addTrustedAccount(db, ctx); }
 async function removeTrustedAccount(db, ctx) { return trusted.removeTrustedAccount(db, ctx); }
+async function setWakeUrl(db, ctx) { return wake.setWakeUrl(db, ctx); }
+async function testWake(db, ctx) { return wake.testWake(db, ctx); }
 
 const ACTIONS = {
   session, bootstrap, setPilotRepo, board, createTicket, updateTicket, moveTicket, setBlocked,
@@ -549,7 +552,7 @@ const ACTIONS = {
   postMessage, listMessages, listPersonal, createPersonal, importPersonal, acceptPersonalImport,
   taskLockStatus, setTaskLock, completePersonal, emergencyUnlock, noteLockAppsChanged,
   setMemberRole, reassignLive, rankTicket, ownerDashboard, attachScreenshot, readScreenshot, renameAccountLabel,
-  addTrustedAccount, removeTrustedAccount,
+  addTrustedAccount, removeTrustedAccount, setWakeUrl, testWake,
 };
 
 const IDENTITY_FIELDS = ['uid', 'email', 'name', 'emailVerified', 'email_verified', 'nowMs'];
