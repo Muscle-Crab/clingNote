@@ -1,6 +1,7 @@
 // Server-side writers for Team workspace bootstrap. Admin SDK only.
 const P = require('./paths');
 const { DEFAULTS, PILOT, pilotRepository } = require('./defaults');
+const { lookForNewBot } = require('./avatars');
 
 const err = (status, code, message) => Object.assign(new Error(message), { status, code });
 const nowDate = (nowMs) => new Date(nowMs);
@@ -55,11 +56,14 @@ async function addBotMember(db, { workspaceId, botId, ownerUid, displayName, acc
   if (!owner.exists || owner.data().type !== 'human' || owner.data().status !== 'active') {
     throw err(403, 'OWNER_NOT_MEMBER', 'Bot owner must be an active human member');
   }
+  const existing = await db.collection(P.members(workspaceId)).get();
+  const look = lookForNewBot(displayName || botId, existing.docs.map((d) => ({ id: d.id, ...d.data() })));
   const batch = db.batch();
   batch.set(db.doc(P.member(workspaceId, botId)), {
     type: 'bot', uid: null, ownerUid, handle: `${String(displayName || botId).toLowerCase()}-owner`,
     displayName: displayName || botId, icon: null, platform: 'grok-bot', accountId, role, isLead: !!isLead,
     roleCard: roleCard || emptyRoleCard(), projectGrants: [], scopesCeiling: [], status: 'active',
+    avatarShape: look.avatarShape, avatarColor: look.avatarColor,
     createdAt: now, updatedAt: now, version: 1,
   });
   batch.set(db.doc(P.botStatus(workspaceId, botId)), {
@@ -103,6 +107,7 @@ async function createTicket(db, { workspaceId, ticketId, projectId, fields, nowM
   const key = fields.key || `${projectSnap.data().key}-${counter}`;
   const ticket = {
     projectId, key, kind: fields.kind || 'code', title: fields.title || key,
+    description: fields.description || '',
     goal: fields.goal || '', acceptanceCriteria: fields.acceptanceCriteria || [],
     outOfScope: fields.outOfScope || '', stopIf: fields.stopIf || '',
     repo: fields.repo || (projectSnap.data().repositories || [])[0] || '',

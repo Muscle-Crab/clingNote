@@ -26,6 +26,8 @@ await step('bootstrap creates workspace, project, and Crabby', async () => {
   const board = await dispatch(db, owner, { action: 'board', workspaceId: created.workspaceId });
   const names = board.members.filter((m) => m.type === 'bot').map((m) => m.displayName);
   if (names.join(',') !== 'Crabby') throw new Error('pilot bot missing: ' + names.join(','));
+  const crabby = board.members.find((m) => m.id === 'bot_crabby');
+  if (!crabby || crabby.avatarShape !== 'star' || crabby.avatarColor !== 'red') throw new Error('Crabby default look missing');
   if ((board.workspace.pilot && board.workspace.pilot.repository) !== 'Muscle-Crab/clingNote') {
     throw new Error('default pilot repo should be Muscle-Crab/clingNote');
   }
@@ -77,12 +79,13 @@ await step('bootstrap fails closed without an owner allow-list, and unverified e
 await step('owner creates a backlog ticket and moves it to Ready', async () => {
   const created = await dispatch(db, owner, {
     action: 'createTicket', workspaceId: globalThis.__ws,
-    fields: { title: 'Board ticket', goal: 'Show on the phone', status: 'backlog', acceptanceCriteria: ['visible'] },
+    fields: { title: 'Board ticket', description: 'Shown on the card', goal: 'Show on the phone', status: 'backlog', acceptanceCriteria: ['visible'] },
   });
   await dispatch(db, owner, { action: 'moveTicket', workspaceId: globalThis.__ws, ticketId: created.ticketId, status: 'ready' });
   const board = await dispatch(db, owner, { action: 'board', workspaceId: globalThis.__ws });
   const ticket = board.tickets.find((t) => t.id === created.ticketId);
   if (!ticket || ticket.status !== 'ready') throw new Error('ticket not Ready');
+  if (ticket.description !== 'Shown on the card') throw new Error('description not stored');
   globalThis.__ticket = created.ticketId;
 });
 
@@ -109,6 +112,15 @@ await step('review cap and approvals', async () => {
   const board = await dispatch(db, owner, { action: 'board', workspaceId: globalThis.__ws });
   const ticket = board.tickets.find((t) => t.id === globalThis.__ticket);
   if (ticket.status !== 'done') throw new Error('approval did not mark done');
+});
+
+await step('owner can change a bot shape and color', async () => {
+  const look = await dispatch(db, owner, { action: 'setBotLook', workspaceId: globalThis.__ws, botId: 'bot_crabby', avatarShape: 'heart', avatarColor: 'pink' });
+  if (look.avatarShape !== 'heart' || look.avatarColor !== 'pink') throw new Error('look not saved');
+  const board = await dispatch(db, owner, { action: 'board', workspaceId: globalThis.__ws });
+  const crabby = board.members.find((m) => m.id === 'bot_crabby');
+  if (crabby.avatarShape !== 'heart' || crabby.avatarColor !== 'pink') throw new Error('board missing new look');
+  await dispatch(db, owner, { action: 'setBotLook', workspaceId: globalThis.__ws, botId: 'bot_crabby', avatarShape: 'star', avatarColor: 'red' });
 });
 
 await step('account deletion archives the owned workspace and revokes keys', async () => {

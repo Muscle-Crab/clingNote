@@ -1,5 +1,5 @@
 <template>
-  <div class="tm" data-test="team-page">
+  <div class="tm" :class="{ 'tm--light': lightTheme }" data-test="team-page">
     <p v-if="error" class="tm-err" data-test="team-error">{{ error }}</p>
     <div v-if="!workspaceId && !demo" class="tm-start">
       <p class="tm-muted">Team is hidden until this account belongs to a workspace.</p>
@@ -8,9 +8,16 @@
     <template v-else>
       <div class="tm-bots" data-test="team-bots">
         <div v-for="bot in botRows" :key="bot.id" class="tm-bot">
-          <span class="tm-bot-ico" aria-hidden="true">{{ bot.icon }}</span>
-          <span class="tm-bot-name">{{ bot.name }}</span>
+          <AssigneeChip :member="bot.member" :members="board.members" :test-id="'bot-chip-' + bot.id" />
           <span class="tm-bot-state">{{ bot.stateLabel }}</span>
+          <span v-if="isOwner" class="tm-look">
+            <select :value="bot.member.avatarShape" :data-test="'bot-shape-' + bot.id" :disabled="busy || demo" @change="setLook(bot.id, { avatarShape: $event.target.value })">
+              <option v-for="s in shapes" :key="s" :value="s">{{ s }}</option>
+            </select>
+            <select :value="bot.member.avatarColor" :data-test="'bot-color-' + bot.id" :disabled="busy || demo" @change="setLook(bot.id, { avatarColor: $event.target.value })">
+              <option v-for="c in colors" :key="c" :value="c">{{ c }}</option>
+            </select>
+          </span>
           <span class="tm-bot-acts">
             <button type="button" class="tm-mini" :data-test="'bot-play-' + bot.id" :disabled="busy || demo" @click="play(bot.id)">Play</button>
             <button type="button" class="tm-mini" :data-test="'bot-pause-' + bot.id" :disabled="busy || demo" @click="pause(bot.id)">Pause</button>
@@ -47,7 +54,7 @@
               <em v-if="t.important">Important</em>
               <em v-if="t.blocked">Blocked</em>
               <em>{{ t.priority }}</em>
-              <span v-if="botName(t.assigneeBotId)">{{ botName(t.assigneeBotId) }}</span>
+              <AssigneeChip :ticket="t" :members="board.members" :test-id="'ticket-chip-' + t.id" />
             </span>
           </button>
         </section>
@@ -58,6 +65,7 @@
       <form class="tm-panel" @submit.prevent="create">
         <h2>New ticket</h2>
         <label>Title <input v-model="form.title" required maxlength="140" data-test="team-new-title" /></label>
+        <label>Description <textarea v-model="form.description" rows="3" data-test="team-new-description" maxlength="2000" /></label>
         <label>Goal <textarea v-model="form.goal" rows="2" /></label>
         <label>Acceptance <textarea v-model="form.acceptance" rows="2" placeholder="One item per line" /></label>
         <label>Out of scope <input v-model="form.outOfScope" /></label>
@@ -78,6 +86,9 @@
       <div class="tm-panel">
         <p class="tm-card-key">{{ selected.key }}</p>
         <h2>{{ selected.title }}</h2>
+        <AssigneeChip :ticket="selected" :members="board.members" test-id="ticket-detail-chip" />
+        <p class="tm-muted">Description</p>
+        <p data-test="ticket-description">{{ selected.description || '—' }}</p>
         <p class="tm-muted">Goal</p>
         <p>{{ selected.goal }}</p>
         <p v-if="selected.blocked" class="tm-flag">Blocked{{ selected.blockedReason ? ': ' + selected.blockedReason : '' }}</p>
@@ -85,7 +96,7 @@
         <ul><li v-for="(c, i) in selected.acceptanceCriteria || []" :key="i">{{ c }}</li></ul>
         <p class="tm-muted">Out of scope: {{ selected.outOfScope || '—' }}</p>
         <p class="tm-muted">Stop if: {{ selected.stopIf || '—' }}</p>
-        <p class="tm-muted">Repo: {{ selected.repo || '—' }} · {{ botName(selected.assigneeBotId) || 'Unassigned' }} · rank {{ selected.rank || 0 }}</p>
+        <p class="tm-muted">Repo: {{ selected.repo || '—' }} · rank {{ selected.rank || 0 }}</p>
         <p v-if="selected.childIds && selected.childIds.length" class="tm-muted">Children: {{ selected.childIds.join(', ') }}</p>
         <p v-if="selectedPr && prHref(selectedPr)" class="tm-muted" data-test="ticket-pr">PR: <a :href="prHref(selectedPr)" target="_blank" rel="noopener noreferrer">{{ selectedPr.repo }}#{{ selectedPr.number }}</a> · {{ selectedPr.reviewStatus }}<span v-if="selectedPr.risky"> · risky</span></p>
         <button v-if="selectedPr && selectedPr.risky && !selectedPr.mergeApprovedBy" type="button" class="tm-mini" data-test="pr-merge-ok" :disabled="busy || demo" @click="approveMerge">OK risky merge</button>
@@ -145,6 +156,8 @@ import { useRoute } from 'vue-router';
 import { teamApi } from '@/composables/useTeam';
 import { TEAM_DEMO } from '@/utils/teamDemo';
 import { upload } from '@/services/fileStorage';
+import AssigneeChip from '@/components/team/AssigneeChip.vue';
+import { SHAPES, COLORS } from '@/utils/teamAvatars';
 
 const route = useRoute();
 const demo = computed(() => process.env.NODE_ENV === 'development' && route.path === '/__mock/team');
@@ -157,7 +170,11 @@ const filter = ref('all');
 const creating = ref(false);
 const selected = ref(null);
 const selectedPr = ref(null);
-const form = reactive({ title: '', goal: '', acceptance: '', outOfScope: '', stopIf: '', priority: 'normal', important: false, repo: 'Muscle-Crab/clingNote' });
+const form = reactive({ title: '', description: '', goal: '', acceptance: '', outOfScope: '', stopIf: '', priority: 'normal', important: false, repo: 'Muscle-Crab/clingNote' });
+const shapes = SHAPES;
+const colors = COLORS;
+const isOwner = computed(() => board.value.me && board.value.me.role === 'owner');
+const lightTheme = ref(typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme') === 'light');
 const pilotRepo = ref('Muscle-Crab/clingNote');
 const chatOpen = ref(false);
 const chat = ref([]);
@@ -181,7 +198,7 @@ const columns = [
 const botRows = computed(() => (board.value.members || []).filter((m) => m.type === 'bot').map((m) => {
   const st = (board.value.bots || []).find((b) => b.id === m.id) || {};
   const stateLabel = st.paused ? 'Paused' : (st.state || 'idle');
-  return { id: m.id, name: m.verifiedName || m.displayName, icon: m.icon || '🤖', stateLabel };
+  return { id: m.id, name: m.verifiedName || m.displayName, icon: m.icon || '🤖', stateLabel, member: m };
 }));
 const prHref = (pr) => {
   const repo = pr && pr.repo;
@@ -189,10 +206,6 @@ const prHref = (pr) => {
   if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo) || !Number.isInteger(n) || n < 1) return '';
   const expected = `https://github.com/${repo}/pull/${n}`;
   return pr.url === expected ? expected : '';
-};
-const botName = (id) => {
-  const m = (board.value.members || []).find((x) => x.id === id);
-  return m ? (m.verifiedName || m.displayName) : '';
 };
 const ticketsIn = (status) => (board.value.tickets || []).filter((t) => {
   if (t.status !== status) return false;
@@ -290,13 +303,14 @@ const open = async (t) => {
 const approveMerge = () => run(async () => { await teamApi('approvePrMerge', { workspaceId: workspaceId.value, prId: selectedPr.value.id }); selected.value = null; selectedPr.value = null; });
 const create = () => run(async () => {
   await teamApi('createTicket', { workspaceId: workspaceId.value, fields: {
-    title: form.title, goal: form.goal, outOfScope: form.outOfScope, stopIf: form.stopIf, priority: form.priority,
+    title: form.title, description: form.description, goal: form.goal, outOfScope: form.outOfScope, stopIf: form.stopIf, priority: form.priority,
     important: form.important, repo: form.repo, status: 'backlog',
     acceptanceCriteria: form.acceptance.split('\n').map((s) => s.trim()).filter(Boolean),
   } });
   creating.value = false;
-  form.title = ''; form.goal = ''; form.acceptance = '';
+  form.title = ''; form.description = ''; form.goal = ''; form.acceptance = '';
 });
+const setLook = (botId, patch) => run(() => teamApi('setBotLook', { workspaceId: workspaceId.value, botId, ...patch }));
 const move = (status) => run(async () => { await teamApi('moveTicket', { workspaceId: workspaceId.value, ticketId: selected.value.id, status }); selected.value = null; });
 const toggleBlock = () => run(async () => { await teamApi('setBlocked', { workspaceId: workspaceId.value, ticketId: selected.value.id, blocked: !selected.value.blocked, reason: 'Blocked from dashboard' }); selected.value = null; });
 const rankBy = (delta) => run(async () => {
@@ -306,11 +320,38 @@ const rankBy = (delta) => run(async () => {
 const approve = () => run(async () => { await teamApi('approveTicket', { workspaceId: workspaceId.value, ticketId: selected.value.id }); selected.value = null; });
 const changes = () => run(async () => { await teamApi('requestChanges', { workspaceId: workspaceId.value, ticketId: selected.value.id }); selected.value = null; });
 
-onMounted(load);
+onMounted(() => {
+  const theme = route.query.theme;
+  if (theme === 'light' || theme === 'dark') document.documentElement.setAttribute('data-theme', theme);
+  lightTheme.value = document.documentElement.getAttribute('data-theme') === 'light';
+  if (demo.value && route.query.create === '1') creating.value = true;
+  load();
+});
 </script>
 
 <style scoped>
 .tm { max-width: 1100px; margin: 0 auto; padding: 8px 12px 24px; color: #E6E9EF; font-family: Inter, ui-sans-serif, system-ui, sans-serif; }
+.tm--light { color: #1C2433; }
+.tm--light .tm-muted { color: #5C677A; }
+.tm--light .tm-col { background: #F4F6FA; border-color: #D5DCE8; }
+.tm--light .tm-card { background: #fff; border-color: #D5DCE8; color: #1C2433; }
+.tm--light .tm-card-meta { color: #4B5568; }
+.tm--light .tm-card-key { color: #2F5FBF; }
+.tm--light .tm-panel, .tm--light .tm-filter select, .tm--light .tm-filter input, .tm--light .tm-panel input, .tm--light .tm-panel textarea, .tm--light .tm-panel select, .tm--light .tm-look select { background: #fff; color: #1C2433; border-color: #D5DCE8; }
+.tm--light .tm-mini { background: #E8EEF8; color: #1C2433; }
+.tm--light :deep(.chip--unassigned),
+.tm--light :deep(.chip--gray) { background: #E6E8EE; color: #3E4658; border-color: #C5CAD6; }
+.tm--light :deep(.chip--human) { background: #E8EEF8; color: #243044; border-color: #C5D0E4; }
+.tm--light :deep(.chip--white) { background: #F7F3EA; color: #3A342C; border-color: #D9D0C0; }
+.tm--light :deep(.chip--brown) { background: #F3E6DC; color: #5A3824; border-color: #D7BBA8; }
+.tm--light :deep(.chip--red) { background: #FBE4E1; color: #8E2F28; border-color: #F0B8B2; }
+.tm--light :deep(.chip--orange) { background: #FDE8D4; color: #8A4514; border-color: #F3C49A; }
+.tm--light :deep(.chip--amber) { background: #FBEFC8; color: #7A5A10; border-color: #E8D48A; }
+.tm--light :deep(.chip--green) { background: #DDF3E6; color: #1E6A40; border-color: #A9D9BE; }
+.tm--light :deep(.chip--teal) { background: #D7F1ED; color: #14685E; border-color: #9ED4CC; }
+.tm--light :deep(.chip--blue) { background: #DCE8FA; color: #1E4F96; border-color: #A9C4EE; }
+.tm--light :deep(.chip--purple) { background: #EBE3FA; color: #543894; border-color: #C9B6EE; }
+.tm--light :deep(.chip--pink) { background: #FBE3EE; color: #8A345C; border-color: #F0B6D0; }
 .tm-err { color: #F87171; font-size: 13px; }
 .tm-muted { color: #8791A5; font-size: 13px; }
 .tm-start { padding: 12px 0; }
@@ -318,6 +359,20 @@ onMounted(load);
 .tm-bot { display: flex; align-items: center; gap: 8px; min-height: 40px; }
 .tm-bot-ico { width: 28px; text-align: center; }
 .tm-bot-name { font-weight: 700; font-size: 14px; }
+.tm-look { display: flex; gap: 4px; }
+.tm-look select { background: #0C1630; color: #E6E9EF; border: 1px solid #1A2846; border-radius: 8px; min-height: 32px; }
+.tm :deep(.chip--unassigned), .tm :deep(.chip--gray) { background: #2A3144; color: #D5DBE8; border-color: #4A556C; }
+.tm :deep(.chip--human) { background: #243044; color: #E6E9EF; border-color: #3A4A68; }
+.tm :deep(.chip--white) { background: #3A3832; color: #F4F0E6; border-color: #6A6458; }
+.tm :deep(.chip--brown) { background: #3A2A22; color: #F0D2C0; border-color: #8B5A3C; }
+.tm :deep(.chip--red) { background: #3A2220; color: #F6C2BC; border-color: #E25B4C; }
+.tm :deep(.chip--orange) { background: #3A2A1C; color: #F8D0A8; border-color: #F08A3A; }
+.tm :deep(.chip--amber) { background: #3A3218; color: #F6E3A0; border-color: #E8B43A; }
+.tm :deep(.chip--green) { background: #1C3326; color: #BFE8CE; border-color: #3FA36A; }
+.tm :deep(.chip--teal) { background: #1A3330; color: #B6E6E0; border-color: #2A9D8F; }
+.tm :deep(.chip--blue) { background: #1C2C48; color: #C5D8F8; border-color: #3D7EDB; }
+.tm :deep(.chip--purple) { background: #2A2444; color: #D8CCF6; border-color: #8B6AD6; }
+.tm :deep(.chip--pink) { background: #3A2430; color: #F6C6DA; border-color: #E07AA8; }
 .tm-bot-state { color: #8791A5; font-size: 12px; flex: 1; }
 .tm-bot-acts { display: flex; gap: 4px; }
 .tm-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }

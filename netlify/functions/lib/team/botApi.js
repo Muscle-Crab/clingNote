@@ -163,7 +163,7 @@ async function updateTicket(db, auth, { ticketId, leaseId, attempt, fencingToken
   const snap = await loadBotTicket(db, auth.workspaceId, ticketId, auth.botId);
   await claims.assertLease(db, { workspaceId: auth.workspaceId, botId: auth.botId, ticketId, leaseId, attempt, fencingToken, nowMs });
   const ref = db.doc(P.ticket(auth.workspaceId, ticketId));
-  const allowed = ['goal', 'acceptanceCriteria', 'outOfScope', 'stopIf', 'proofRequired'];
+  const allowed = ['description', 'goal', 'acceptanceCriteria', 'outOfScope', 'stopIf', 'proofRequired'];
   const next = { updatedAt: new Date(nowMs), version: (snap.data().version || 1) + 1 };
   allowed.forEach((k) => { if (Object.prototype.hasOwnProperty.call(patch || {}, k)) next[k] = patch[k]; });
   if (patch && patch.status === 'in_review') {
@@ -181,7 +181,7 @@ async function updateTicket(db, auth, { ticketId, leaseId, attempt, fencingToken
   return { ok: true };
 }
 
-const BOT_CREATE_FIELDS = ['title', 'goal', 'acceptanceCriteria', 'outOfScope', 'stopIf', 'priority', 'repo', 'proofRequired', 'important', 'blockedByIds', 'parentId'];
+const BOT_CREATE_FIELDS = ['title', 'description', 'goal', 'acceptanceCriteria', 'outOfScope', 'stopIf', 'priority', 'repo', 'proofRequired', 'important', 'blockedByIds', 'parentId'];
 
 function allowBotCreateFields(fields = {}) {
   const out = {};
