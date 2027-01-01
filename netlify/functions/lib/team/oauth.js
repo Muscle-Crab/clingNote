@@ -325,6 +325,7 @@ async function exchangeCode(db, form, nowMs = Date.now()) {
   const code = String(form.code || '');
   const verifier = String(form.code_verifier || '');
   if (!code || !verifier) throw err(400, 'INVALID_REQUEST', 'code and code_verifier required');
+  if (!form.client_id || !form.redirect_uri) throw err(400, 'INVALID_REQUEST', 'client_id and redirect_uri required');
   if (verifier.length < 43 || verifier.length > 128) throw err(400, 'INVALID_REQUEST', 'code_verifier length invalid');
   const ref = db.doc(P.oauthCode(tokens.hashToken(code)));
   const row = await db.runTransaction(async (tx) => {
@@ -334,8 +335,8 @@ async function exchangeCode(db, form, nowMs = Date.now()) {
     if (data.used) throw err(400, 'INVALID_GRANT', 'Authorization code already used');
     const exp = tokens.toMs(data.expiresAt);
     if (exp != null && exp <= nowMs) throw err(400, 'INVALID_GRANT', 'Authorization code expired');
-    if (form.client_id && form.client_id !== data.clientId) throw err(400, 'INVALID_GRANT', 'client_id mismatch');
-    if (form.redirect_uri && assertRedirectUri(form.redirect_uri) !== data.redirectUri && form.redirect_uri !== data.redirectUri) {
+    if (form.client_id !== data.clientId) throw err(400, 'INVALID_GRANT', 'client_id mismatch');
+    if (assertRedirectUri(form.redirect_uri) !== data.redirectUri && form.redirect_uri !== data.redirectUri) {
       throw err(400, 'INVALID_GRANT', 'redirect_uri mismatch');
     }
     if (pkceChallenge(verifier) !== data.codeChallenge) throw err(400, 'INVALID_GRANT', 'PKCE verification failed');
