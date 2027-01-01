@@ -279,17 +279,92 @@ await step('mixed parent and visibility edits keep the link invariants', async (
   for (let i = 0; i < 24; i++) {
     const childId = ids[rand() % ids.length];
     const parentId = ids[rand() % ids.length];
-    const op = rand() % 4;
+    const op = rand() % 5;
     try {
       if (op === 0) await dispatch(db, owner, { action: 'updateTicket', workspaceId, ticketId: childId, patch: { parentId } });
       else if (op === 1) await dispatch(db, owner, { action: 'updateTicket', workspaceId, ticketId: childId, patch: { parentId: null } });
       else if (op === 2) await dispatch(db, owner, { action: 'updateTicket', workspaceId, ticketId: parentId, patch: { childIds: [childId] } });
-      else await dispatch(db, owner, { action: 'updateTicket', workspaceId, ticketId: childId, patch: { labels: (rand() % 2) ? ['personal'] : [] } });
+      else if (op === 3) await dispatch(db, owner, { action: 'updateTicket', workspaceId, ticketId: childId, patch: { labels: (rand() % 2) ? ['personal'] : [] } });
+      else {
+        const created = await dispatch(db, owner, { action: 'createTicket', workspaceId, fields: { title: `Prop new ${i}`, status: 'ready', parentId } });
+        ids.push(created.ticketId);
+      }
     } catch (e) {
       if (!['BAD_REQUEST', 'NOT_FOUND'].includes(e.code)) throw e;
     }
     await check();
   }
+});
+
+await step('rejected parent writes leave no ticket and no field changes', async () => {
+  const secret = await dispatch(db, owner, { action: 'createPersonal', workspaceId, fields: { title: 'Hidden parent', assignee: 'me' } });
+  const before = await db.collection(`botWorkspaces/${workspaceId}/tickets`).get();
+  try {
+    await dispatch(db, owner, { action: 'createTicket', workspaceId, fields: { title: 'Should not exist', status: 'ready', parentId: secret.ticketId } });
+    throw new Error('public ticket was created under a personal parent');
+  } catch (e) {
+    if (e.code !== 'BAD_REQUEST' && e.code !== 'NOT_FOUND') throw e;
+  }
+  const after = await db.collection(`botWorkspaces/${workspaceId}/tickets`).get();
+  if (after.size !== before.size) throw new Error('rejected create wrote a ticket');
+  if (after.docs.some((d) => d.data().title === 'Should not exist')) throw new Error('rejected create left the ticket doc');
+
+  const parent = await dispatch(db, owner, { action: 'createTicket', workspaceId, fields: { title: 'Stable parent', status: 'ready' } });
+  const child = await dispatch(db, owner, { action: 'createTicket', workspaceId, fields: { title: 'Stable child', status: 'ready', parentId: parent.ticketId } });
+  const parentBefore = (await db.doc(`botWorkspaces/${workspaceId}/tickets/${parent.ticketId}`).get()).data();
+  const childBefore = (await db.doc(`botWorkspaces/${workspaceId}/tickets/${child.ticketId}`).get()).data();
+  try {
+    await dispatch(db, owner, { action: 'updateTicket', workspaceId, ticketId: child.ticketId, patch: { parentId: secret.ticketId, title: 'Changed title' } });
+    throw new Error('rejected parent change was accepted');
+  } catch (e) {
+    if (e.code !== 'BAD_REQUEST' && e.code !== 'NOT_FOUND') throw e;
+  }
+  const parentAfter = (await db.doc(`botWorkspaces/${workspaceId}/tickets/${parent.ticketId}`).get()).data();
+  const childAfter = (await db.doc(`botWorkspaces/${workspaceId}/tickets/${child.ticketId}`).get()).data();
+  if (childAfter.title !== childBefore.title || childAfter.parentId !== childBefore.parentId) throw new Error('rejected update changed the child');
+  if (JSON.stringify(parentAfter.childIds || []) !== JSON.stringify(parentBefore.childIds || [])) throw new Error('rejected update changed the parent');
+});
+
+await step('visibility changes clear illegal parent links in one write', async () => {
+  const parent = await dispatch(db, owner, { action: 'createTicket', workspaceId, fields: { title: 'Soon personal parent', status: 'ready' } });
+  const child = await dispatch(db, owner, { action: 'createTicket', workspaceId, fields: { title: 'Public child', status: 'ready', parentId: parent.ticketId } });
+  await dispatch(db, owner, { action: 'updateTicket', workspaceId, ticketId: parent.ticketId, patch: { labels: ['personal'] } });
+  const childAfter = (await db.doc(`botWorkspaces/${workspaceId}/tickets/${child.ticketId}`).get()).data();
+  const parentAfter = (await db.doc(`botWorkspaces/${workspaceId}/tickets/${parent.ticketId}`).get()).data();
+  if (childAfter.parentId) throw new Error('public child still points at a personal parent');
+  if ((parentAfter.childIds || []).includes(child.ticketId)) throw new Error('personal parent still lists the public child');
+
+  const personalParent = await dispatch(db, owner, { action: 'createPersonal', workspaceId, fields: { title: 'Publish me', assignee: 'me' } });
+  const personalChild = await dispatch(db, owner, { action: 'createPersonal', workspaceId, fields: { title: 'Stay private', assignee: 'me' } });
+  await db.doc(`botWorkspaces/${workspaceId}/tickets/${personalParent.ticketId}`).set({ childIds: [personalChild.ticketId] }, { merge: true });
+  await db.doc(`botWorkspaces/${workspaceId}/tickets/${personalChild.ticketId}`).set({ parentId: personalParent.ticketId }, { merge: true });
+  await dispatch(db, owner, { action: 'updateTicket', workspaceId, ticketId: personalParent.ticketId, patch: { labels: [] } });
+  const published = (await db.doc(`botWorkspaces/${workspaceId}/tickets/${personalParent.ticketId}`).get()).data();
+  if ((published.labels || []).includes('personal')) throw new Error('parent stayed personal');
+  if ((published.childIds || []).includes(personalChild.ticketId)) throw new Error('published parent still lists a personal child');
+});
+
+await step('a parent chain deeper than the cap is rejected without writes', async () => {
+  const { PARENT_DEPTH_CAP, setParent } = require('../netlify/functions/lib/team/jira.js');
+  let parentId = null;
+  const chain = [];
+  for (let i = 0; i < PARENT_DEPTH_CAP + 1; i++) {
+    const id = `depth_${i}`;
+    await db.doc(`botWorkspaces/${workspaceId}/tickets/${id}`).set({
+      title: id, labels: [], reporterId: owner.uid, status: 'ready', parentId, childIds: [],
+    });
+    chain.push(id);
+    parentId = id;
+  }
+  const leaf = await dispatch(db, owner, { action: 'createTicket', workspaceId, fields: { title: 'Too deep', status: 'ready' } });
+  try {
+    await setParent(db, { workspaceId, childId: leaf.ticketId, parentId: chain[chain.length - 1], caller: { type: 'human', id: owner.uid } });
+    throw new Error('over-deep parent chain was accepted');
+  } catch (e) {
+    if (e.code !== 'BAD_REQUEST') throw e;
+  }
+  const stored = (await db.doc(`botWorkspaces/${workspaceId}/tickets/${leaf.ticketId}`).get()).data();
+  if (stored.parentId) throw new Error('rejected depth write changed the child');
 });
 
 await step('owner dashboard counts stay off personal tickets the caller cannot see', async () => {

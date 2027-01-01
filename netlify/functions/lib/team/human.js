@@ -128,9 +128,9 @@ async function createTicket(db, { workspaceId, uid, name, fields, nowMs = Date.n
   if (!title) throw err(400, 'BAD_REQUEST', 'Title required');
   const ticketId = `t_${id()}`;
   const labels = Array.isArray(fields.labels) ? fields.labels.filter((l) => l && l !== 'personal') : [];
-  if (fields.parentId) await loadHumanTicket(db, workspaceId, fields.parentId, uid);
-  const ticket = await model.createTicket(db, {
+  const ticket = await jira.createLinkedTicket(db, {
     workspaceId, ticketId, projectId: fields.projectId || 'cn', nowMs,
+    caller: { type: 'human', id: uid },
     fields: {
       ...fields, title, reporterId: uid, labels,
       status: fields.status === 'backlog' ? 'backlog' : (fields.status || 'ready'),
@@ -138,7 +138,6 @@ async function createTicket(db, { workspaceId, uid, name, fields, nowMs = Date.n
       acceptanceCriteria: Array.isArray(fields.acceptanceCriteria) ? fields.acceptanceCriteria.map((x) => clip(x, 200)).filter(Boolean).slice(0, 20) : [],
     },
   });
-  if (fields.parentId) await jira.linkChild(db, workspaceId, fields.parentId, ticketId, { type: 'human', id: uid });
   await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: 'ticket.create', ticketId, nowMs });
   return { ticketId, ticket };
 }

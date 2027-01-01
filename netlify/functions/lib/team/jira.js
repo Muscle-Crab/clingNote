@@ -55,11 +55,14 @@ async function parentsListingChild(tx, db, workspaceId, childId) {
   return snap.docs;
 }
 
+const PARENT_DEPTH_CAP = 1000;
+
 async function ancestorIds(tx, db, workspaceId, startId) {
   const ids = [];
   let cursor = startId;
   const seen = new Set();
   while (cursor) {
+    if (ids.length >= PARENT_DEPTH_CAP) throw err(400, 'BAD_REQUEST', 'Parent chain is too deep');
     if (seen.has(cursor)) break;
     seen.add(cursor);
     ids.push(cursor);
@@ -67,6 +70,70 @@ async function ancestorIds(tx, db, workspaceId, startId) {
     cursor = snap.exists ? (snap.data().parentId || null) : null;
   }
   return ids;
+}
+
+function ticketRecord({ projectId, project, fields, now }) {
+  const counter = (project.counter || 0) + 1;
+  const key = fields.key || `${project.key}-${counter}`;
+  return {
+    counter,
+    ticket: {
+      projectId, key, kind: fields.kind || 'code', title: fields.title || key,
+      goal: fields.goal || '', acceptanceCriteria: fields.acceptanceCriteria || [],
+      outOfScope: fields.outOfScope || '', stopIf: fields.stopIf || '',
+      repo: fields.repo || (project.repositories || [])[0] || '',
+      targetBranch: fields.targetBranch || project.targetBranch || 'main',
+      proofRequired: fields.proofRequired || '', priority: fields.priority || 'normal',
+      labels: fields.labels || [], reporterId: fields.reporterId, assigneeBotId: fields.assigneeBotId || null,
+      preferredBotId: fields.preferredBotId || null, parentId: null,
+      blockedByIds: fields.blockedByIds || [], childIds: [],
+      status: fields.status || 'ready',
+      blocked: !!fields.blocked, blockedReason: fields.blockedReason || null,
+      changesRequested: !!fields.changesRequested, interrupted: false, waitingForReviewSlot: false,
+      reviewRound: 0, currentPrId: null, requirementsVersion: 1, attempt: null, failureCount: 0,
+      important: !!fields.important, mustDo: !!fields.mustDo, rank: Number.isFinite(fields.rank) ? fields.rank : counter,
+      dueDate: fields.dueDate || null, assigneeHumanUid: fields.assigneeHumanUid || null,
+      mergeApprovedBy: null, mergeApprovedAt: null, stuck: false, stuckReason: null,
+      createdAt: now, updatedAt: now, version: 1,
+    },
+  };
+}
+
+async function createLinkedTicket(db, { workspaceId, ticketId, projectId = 'cn', fields, caller, nowMs = Date.now() }) {
+  const now = new Date(nowMs);
+  return db.runTransaction(async (tx) => {
+    const projectRef = db.doc(P.project(workspaceId, projectId));
+    const projectSnap = await tx.get(projectRef);
+    if (!projectSnap.exists) throw err(404, 'NOT_FOUND', 'Project not found');
+    const parentId = fields.parentId || null;
+    let parent = null;
+    let parentRef = null;
+    if (parentId) {
+      parentRef = db.doc(P.ticket(workspaceId, parentId));
+      const parentSnap = await tx.get(parentRef);
+      if (!parentSnap.exists) throw err(404, 'NOT_FOUND', 'Parent ticket not found');
+      parent = parentSnap.data();
+      if (caller && !canAccessTicket(caller, parent)) throw err(404, 'NOT_FOUND', 'Ticket not found');
+      const childView = { labels: fields.labels || [] };
+      if (!isPersonal(childView) && isPersonal(parent)) throw err(400, 'BAD_REQUEST', 'A public ticket cannot have a personal parent');
+      await ancestorIds(tx, db, workspaceId, parentId);
+    }
+    const built = ticketRecord({ projectId, project: projectSnap.data(), fields, now });
+    if (parentId && parent && !listedOnPublicParent(built.ticket, parent)) {
+      built.ticket.parentId = parentId;
+    } else if (parentId && parent && listedOnPublicParent(built.ticket, parent)) {
+      built.ticket.parentId = parentId;
+    }
+    tx.set(db.doc(P.ticket(workspaceId, ticketId)), built.ticket);
+    tx.set(projectRef, { counter: built.counter, updatedAt: now }, { merge: true });
+    if (parentId && parent && !listedOnPublicParent(built.ticket, parent)) {
+      tx.set(parentRef, {
+        childIds: [...new Set([...(parent.childIds || []), ticketId])],
+        updatedAt: now,
+      }, { merge: true });
+    }
+    return built.ticket;
+  });
 }
 
 async function setParent(db, { workspaceId, childId, parentId = null, caller, nowMs = Date.now() }) {
@@ -122,49 +189,133 @@ async function unlinkChildFromParent(db, workspaceId, parentId, childId) {
 
 async function syncTicketLinks(db, { workspaceId, ticketId, uid, patch, fields, nowMs = Date.now() }) {
   const caller = { type: 'human', id: uid };
-  const ref = db.doc(P.ticket(workspaceId, ticketId));
-  const snap = await ref.get();
-  if (!snap.exists || !canAccessTicket(caller, snap.data())) throw err(404, 'NOT_FOUND', 'Ticket not found');
-  const before = snap.data();
-  const writes = { ...fields, updatedAt: new Date(nowMs) };
-  delete writes.childIds;
-  delete writes.parentId;
-  await ref.set(writes, { merge: true });
+  await db.runTransaction(async (tx) => {
+    const ref = db.doc(P.ticket(workspaceId, ticketId));
+    const snap = await tx.get(ref);
+    if (!snap.exists || !canAccessTicket(caller, snap.data())) throw err(404, 'NOT_FOUND', 'Ticket not found');
+    const before = snap.data();
+    const nextLabels = Object.prototype.hasOwnProperty.call(patch, 'labels') ? fields.labels : (before.labels || []);
+    const nextTicket = { ...before, ...fields, labels: nextLabels };
+    const becomingPersonal = isPersonal(nextTicket) && !isPersonal(before);
+    const becomingPublic = !isPersonal(nextTicket) && isPersonal(before);
+    const nextParentId = Object.prototype.hasOwnProperty.call(patch, 'parentId')
+      ? (patch.parentId || null)
+      : (before.parentId || null);
 
-  const nextLabels = Object.prototype.hasOwnProperty.call(patch, 'labels') ? fields.labels : (before.labels || []);
-  const becomingPersonal = isPersonal({ labels: nextLabels }) && !isPersonal(before);
-  const becomingPublic = !isPersonal({ labels: nextLabels }) && isPersonal(before);
+    const childIdsWanted = Object.prototype.hasOwnProperty.call(patch, 'childIds')
+      ? [...new Set(fields.childIds || [])]
+      : [...(before.childIds || [])];
 
-  if (becomingPersonal && before.parentId) {
-    const parent = await db.doc(P.ticket(workspaceId, before.parentId)).get();
-    if (parent.exists && !isPersonal(parent.data())) await setParent(db, { workspaceId, childId: ticketId, parentId: null, caller, nowMs });
-  }
-  if (becomingPublic) {
-    const kids = before.childIds || [];
-    for (const childId of kids) {
-      const child = await db.doc(P.ticket(workspaceId, childId)).get();
-      if (child.exists && isPersonal(child.data())) await setParent(db, { workspaceId, childId, parentId: null, caller, nowMs });
+    const ids = new Set([ticketId, before.parentId, nextParentId, ...(before.childIds || []), ...childIdsWanted].filter(Boolean));
+    const snaps = {};
+    for (const id of ids) snaps[id] = await tx.get(db.doc(P.ticket(workspaceId, id)));
+
+    if (nextParentId) {
+      const parentSnap = snaps[nextParentId];
+      if (!parentSnap || !parentSnap.exists || !canAccessTicket(caller, parentSnap.data())) throw err(404, 'NOT_FOUND', 'Ticket not found');
+      if (!isPersonal(nextTicket) && isPersonal(parentSnap.data())) throw err(400, 'BAD_REQUEST', 'A public ticket cannot have a personal parent');
+      const ancestors = await ancestorIds(tx, db, workspaceId, nextParentId);
+      if (ancestors.includes(ticketId)) throw err(400, 'BAD_REQUEST', 'Parent link would create a cycle');
     }
-    const fresh = await ref.get();
-    for (const childId of fresh.data().childIds || []) {
-      const child = await db.doc(P.ticket(workspaceId, childId)).get();
-      if (!child.exists || !isPersonal(child.data())) continue;
-      await setParent(db, { workspaceId, childId, parentId: null, caller, nowMs });
+    for (const childId of childIdsWanted) {
+      const childSnap = snaps[childId];
+      if (!childSnap || !childSnap.exists || !canAccessTicket(caller, childSnap.data())) throw err(404, 'NOT_FOUND', 'Ticket not found');
+      if (childId === ticketId) throw err(400, 'BAD_REQUEST', 'A ticket cannot be its own child');
+      const ancestors = await ancestorIds(tx, db, workspaceId, ticketId);
+      if (ancestors.includes(childId)) throw err(400, 'BAD_REQUEST', 'Parent link would create a cycle');
     }
-  }
-  if (Object.prototype.hasOwnProperty.call(patch, 'parentId')) {
-    await setParent(db, { workspaceId, childId: ticketId, parentId: patch.parentId || null, caller, nowMs });
-  }
-  if (Object.prototype.hasOwnProperty.call(patch, 'childIds')) {
-    const wanted = [...new Set(fields.childIds || [])];
-    const current = (await ref.get()).data().childIds || [];
-    for (const childId of current) {
-      if (!wanted.includes(childId)) await setParent(db, { workspaceId, childId, parentId: null, caller, nowMs });
+
+    const now = new Date(nowMs);
+    const writes = [];
+    const parentChildIds = new Map();
+    const childParent = new Map();
+
+    const rememberParent = (id, data) => {
+      if (!parentChildIds.has(id)) parentChildIds.set(id, [...new Set(data.childIds || [])]);
+    };
+    const dropChild = (parentId, childId) => {
+      if (!parentId || !snaps[parentId] || !snaps[parentId].exists) return;
+      rememberParent(parentId, snaps[parentId].data());
+      parentChildIds.set(parentId, parentChildIds.get(parentId).filter((id) => id !== childId));
+    };
+    const addChild = (parentId, childId, parentData, childData) => {
+      rememberParent(parentId, parentData);
+      if (listedOnPublicParent(childData, parentData)) return;
+      const list = parentChildIds.get(parentId).filter((id) => id !== childId);
+      list.push(childId);
+      parentChildIds.set(parentId, list);
+    };
+
+    let finalParentId = nextParentId;
+    if (becomingPublic || becomingPersonal || Object.prototype.hasOwnProperty.call(patch, 'labels')) {
+      if (!isPersonal(nextTicket) && finalParentId && snaps[finalParentId] && isPersonal(snaps[finalParentId].data())) {
+        dropChild(finalParentId, ticketId);
+        finalParentId = null;
+      }
+      if (isPersonal(nextTicket) && finalParentId && snaps[finalParentId] && !isPersonal(snaps[finalParentId].data())) {
+        dropChild(finalParentId, ticketId);
+        finalParentId = null;
+      }
+      if (isPersonal(nextTicket)) {
+        for (const childId of before.childIds || []) {
+          const childSnap = snaps[childId];
+          if (!childSnap || !childSnap.exists) continue;
+          if (!isPersonal(childSnap.data())) {
+            dropChild(ticketId, childId);
+            childParent.set(childId, null);
+          }
+        }
+      }
+      if (!isPersonal(nextTicket)) {
+        for (const childId of [...(before.childIds || []), ...childIdsWanted]) {
+          const childSnap = snaps[childId] || await tx.get(db.doc(P.ticket(workspaceId, childId)));
+          snaps[childId] = childSnap;
+          if (childSnap.exists && isPersonal(childSnap.data())) {
+            dropChild(ticketId, childId);
+            childParent.set(childId, null);
+          }
+        }
+      }
     }
-    for (const childId of wanted) {
-      await setParent(db, { workspaceId, childId, parentId: ticketId, caller, nowMs });
+
+    if (Object.prototype.hasOwnProperty.call(patch, 'parentId') || finalParentId !== (before.parentId || null)) {
+      if (before.parentId && before.parentId !== finalParentId) dropChild(before.parentId, ticketId);
+      if (finalParentId && snaps[finalParentId] && snaps[finalParentId].exists) {
+        addChild(finalParentId, ticketId, snaps[finalParentId].data(), nextTicket);
+      }
     }
-  }
+
+    if (Object.prototype.hasOwnProperty.call(patch, 'childIds')) {
+      for (const childId of before.childIds || []) {
+        if (!childIdsWanted.includes(childId)) {
+          dropChild(ticketId, childId);
+          if (snaps[childId] && snaps[childId].exists && snaps[childId].data().parentId === ticketId) childParent.set(childId, null);
+        }
+      }
+      for (const childId of childIdsWanted) {
+        const child = snaps[childId].data();
+        if (!isPersonal(nextTicket) && isPersonal(child)) continue;
+        if (child.parentId && child.parentId !== ticketId) {
+          if (!snaps[child.parentId]) snaps[child.parentId] = await tx.get(db.doc(P.ticket(workspaceId, child.parentId)));
+          dropChild(child.parentId, childId);
+        }
+        addChild(ticketId, childId, nextTicket, child);
+        childParent.set(childId, ticketId);
+      }
+    }
+
+    const ticketWrite = { ...fields, labels: nextLabels, parentId: finalParentId, updatedAt: now };
+    if (parentChildIds.has(ticketId)) ticketWrite.childIds = parentChildIds.get(ticketId);
+    else if (becomingPublic || becomingPersonal) ticketWrite.childIds = (before.childIds || []).filter((id) => childParent.get(id) !== null);
+    tx.set(ref, ticketWrite, { merge: true });
+    for (const [parentId, childIds] of parentChildIds.entries()) {
+      if (parentId === ticketId) continue;
+      tx.set(db.doc(P.ticket(workspaceId, parentId)), { childIds, updatedAt: now }, { merge: true });
+    }
+    for (const [childId, parentId] of childParent.entries()) {
+      tx.set(db.doc(P.ticket(workspaceId, childId)), { parentId, updatedAt: now }, { merge: true });
+    }
+  });
 }
 
 async function ownerDashboard(db, { workspaceId, uid }) {
@@ -214,5 +365,5 @@ async function automateHandoffReview(db, { workspaceId, ticketId, nowMs = Date.n
 }
 
 module.exports = {
-  setMemberRole, reassignLive, rankTicket, setParent, linkChild, unlinkChildFromParent, syncTicketLinks, ownerDashboard, handoffToBot, automateHandoffReview, HUMAN_ROLES,
+  setMemberRole, reassignLive, rankTicket, setParent, createLinkedTicket, linkChild, unlinkChildFromParent, syncTicketLinks, ownerDashboard, handoffToBot, automateHandoffReview, HUMAN_ROLES, PARENT_DEPTH_CAP,
 };

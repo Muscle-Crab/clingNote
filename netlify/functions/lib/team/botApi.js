@@ -199,12 +199,11 @@ async function createTicket(db, auth, { fields, nowMs }) {
   if (auth.bot.role === 'viewer') throw err(403, 'NOT_ELIGIBLE', 'Viewer bots cannot create tickets');
   const ticketId = `t_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
   const safe = allowBotCreateFields(fields);
-  if (safe.parentId) await loadBotTicket(db, auth.workspaceId, safe.parentId, auth.botId);
-  const ticket = await model.createTicket(db, {
+  const ticket = await jira.createLinkedTicket(db, {
     workspaceId: auth.workspaceId, ticketId, projectId: 'cn', nowMs,
+    caller: { type: 'bot', id: auth.botId },
     fields: { ...safe, reporterId: auth.botId },
   });
-  if (safe.parentId) await jira.linkChild(db, auth.workspaceId, safe.parentId, ticketId, { type: 'bot', id: auth.botId });
   await writeAudit(db, { workspaceId: auth.workspaceId, actorType: 'bot', actorId: auth.botId, actorName: auth.bot.displayName, action: 'ticket.create', ticketId, nowMs });
   return { ticketId, ticket };
 }
