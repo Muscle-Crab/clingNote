@@ -42,6 +42,15 @@ const seed = (path, file) => env.withSecurityRulesDisabled(async (ctx) => {
 await env.clearStorage();
 await env.clearFirestore();
 
+await step('create rules do not use resource == null (live Storage Null value error)', async () => {
+  const rules = fs.readFileSync(new URL('../storage.rules', import.meta.url), 'utf8');
+  // The emulator lets owner creates succeed even when create rules compare resource == null.
+  // Live Firebase Storage throws "Null value error" on that comparison and returns 403.
+  const code = rules.replace(/\/\/.*$/gm, '');
+  if (code.includes('resource == null')) throw new Error('storage.rules still compares resource == null');
+  if (!/allow update: if false;/.test(rules)) throw new Error('storage.rules must keep allow update: if false');
+});
+
 await step('owner can create/read/delete a new task image', async () => {
   const path = `users/${OWNER}/task_images/aa11.jpg`;
   await assertSucceeds(put(ownerStore, path, jpeg()));

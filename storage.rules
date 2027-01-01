@@ -58,11 +58,14 @@ service firebase.storage {
     }
 
     // New files. Only the owner writes. Replacements create a new object.
+    // Do not write `resource == null` on create: live Storage evaluates that as a
+    // Null value error and denies every upload. The emulator does not reproduce
+    // that error. `allow update: if false` still blocks metadata updates.
     match /users/{uid}/{kind}/{fileName} {
       allow get: if kind in ['task_images', 'task_files', 'uploads', 'mealImages']
         && (isOwner(uid) || (kind == 'uploads' && signedIn()));
       allow list: if isOwner(uid);
-      allow create: if resource == null && isOwner(uid) && validName(fileName)
+      allow create: if isOwner(uid) && validName(fileName)
         && validFor(kind, 5 * 1024 * 1024);
       allow update: if false;
       allow delete: if (isOwner(uid) || (kind == 'uploads' && isModerator()))
@@ -76,8 +79,7 @@ service firebase.storage {
       allow get: if kind in ['task_images', 'task_files', 'uploads', 'mealImages']
         && (legacyOwner(fileName) || (kind == 'uploads' && signedIn()));
       allow list: if false;
-      allow create: if resource == null
-        && kind in ['task_images', 'task_files', 'uploads']
+      allow create: if kind in ['task_images', 'task_files', 'uploads']
         && legacyOwner(fileName)
         && legacySized()
         && legacyTypeOk();

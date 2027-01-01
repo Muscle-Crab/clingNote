@@ -42,6 +42,13 @@ t('upload validation: types, sizes, DOCX, SVG rejected', () => {
   assert.equal(P.inferContentType({ name: 'clip.MOV', type: '' }), 'video/quicktime');
 });
 
+t('storage.rules create paths do not compare resource == null', () => {
+  const rules = require('fs').readFileSync(path.join(__dirname, '../storage.rules'), 'utf8');
+  const code = rules.replace(/\/\/.*$/gm, '');
+  assert.equal(code.includes('resource == null'), false);
+  assert.match(rules, /allow update: if false;/);
+});
+
 t('passthrough URLs stay unchanged for avatars and external images', () => {
   assert.equal(P.isPassthroughUrl('data:image/jpeg;base64,xx'), true);
   assert.equal(P.isPassthroughUrl('https://lh3.googleusercontent.com/a/photo'), true);
