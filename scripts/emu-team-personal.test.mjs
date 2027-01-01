@@ -44,6 +44,16 @@ await step('photo import falls back to text when no provider key is set', async 
     if (saved.g) process.env.GEMINI_API_KEY = saved.g; else delete process.env.GEMINI_API_KEY;
   }
   const personal = require('../netlify/functions/lib/team/personal.js');
+  try {
+    await personal.importDraft(db, {
+      workspaceId, uid: owner.uid, imageBase64: 'abc', mimeType: 'application/pdf', nowMs: Date.now(),
+      env: { OPENAI_API_KEY: 'sk-test' },
+      fetchImpl: async () => { throw new Error('unsupported photo type must not be sent'); },
+    });
+    throw new Error('unsupported photo type should be rejected');
+  } catch (e) {
+    if (e.code !== 'BAD_REQUEST') throw e;
+  }
   const draft = await personal.importDraft(db, {
     workspaceId, uid: owner.uid, imageBase64: 'abc', mimeType: 'image/png', nowMs: Date.now(),
     env: { OPENAI_API_KEY: 'sk-test' },
