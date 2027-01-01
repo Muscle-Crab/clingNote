@@ -402,6 +402,7 @@ async function claimInternal(db, opts) {
 
     tx.set(picked.ref, {
       status: 'in_progress', assigneeBotId: botId, interrupted: false, waitingForReviewSlot: false,
+      nextUp: false, nextUpReason: null,
       attempt, updatedAt: new Date(nowMs), version: (picked.data.version || 1) + 1,
     }, { merge: true });
     const personalWork = isPersonalTicket(picked.data);
@@ -436,7 +437,9 @@ async function claimInternal(db, opts) {
         title: 'Bot started a ticket',
         body: isPersonalTicket(picked.data)
           ? `${bundle.bot.displayName || botId} started a personal ticket`
-          : `${bundle.bot.displayName || botId} started ${picked.data.key}`,
+          : (picked.data.nextUp
+            ? `${bundle.bot.displayName || botId} started '${picked.data.title}'`
+            : `${bundle.bot.displayName || botId} started ${picked.data.key}`),
         payload: { attempt: attemptNumber, branch }, nowMs,
         notificationSettings: bundle.ws.notificationSettings || settings.notifications,
       }));

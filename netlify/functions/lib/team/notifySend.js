@@ -6,28 +6,57 @@ const { DEFAULTS } = require('./defaults');
 
 const canSend = (env = process.env) => env.TEAM_NOTIFY_SEND === '1' && env.CI !== 'true' && env.CI !== '1';
 
+const teamAppUrl = (env = process.env) => String(env.TEAM_APP_URL || 'https://clingnote.netlify.app').replace(/\/+$/, '');
+
 async function sendPush({ env, send, uid, title, message }) {
   const payload = buildPayload({
     appId: env.ONESIGNAL_APP_ID, uid, kind: 'self',
-    title, message, url: 'https://clingnot.netlify.app/team',
+    title, message, url: `${teamAppUrl(env)}/team`,
   });
   await send(payload);
 }
 
+const SILENT_TYPES = new Set(['heartbeat', 'bot.heartbeat', 'lease.heartbeat']);
+
 async function deliverPending(db, { env, send, nowMs }) {
-  const snap = await db.collection('botOutbox').where('status', '==', 'pending').limit(20).get();
-  let sent = 0;
+  const snap = await db.collection('botOutbox').where('status', '==', 'pending').limit(40).get();
+  const groups = new Map();
   for (const doc of snap.docs) {
     const row = doc.data();
-    if (!row.recipientUid) continue;
-    if (row.type === 'task.unlocked') {
-      await send({
-        app_id: env.ONESIGNAL_APP_ID, include_aliases: { external_id: [row.recipientUid] },
-        target_channel: 'push', content_available: true, data: { type: 'team.task_unlock', ticketId: row.ticketId || null },
+    if (!row.recipientUid || SILENT_TYPES.has(row.type) || row.type === 'heartbeat') {
+      if (SILENT_TYPES.has(row.type) || row.type === 'heartbeat') {
+        await doc.ref.set({ status: 'skipped', updatedAt: new Date(nowMs) }, { merge: true });
+      }
+      continue;
+    }
+    if (!groups.has(row.recipientUid)) groups.set(row.recipientUid, []);
+    groups.get(row.recipientUid).push(doc);
+  }
+  let sent = 0;
+  for (const [uid, docs] of groups.entries()) {
+    for (const doc of docs) {
+      const row = doc.data();
+      if (row.type === 'task.unlocked') {
+        await send({
+          app_id: env.ONESIGNAL_APP_ID, include_aliases: { external_id: [uid] },
+          target_channel: 'push', content_available: true, data: { type: 'team.task_unlock', ticketId: row.ticketId || null },
+        });
+      }
+    }
+    if (docs.length === 1) {
+      const row = docs[0].data();
+      await sendPush({ env, send, uid, title: row.title, message: row.body });
+    } else {
+      const lines = docs.map((doc) => doc.data().body || doc.data().title).filter(Boolean).slice(0, 6);
+      await sendPush({
+        env, send, uid,
+        title: 'Team updates',
+        message: lines.join(' · ') || `${docs.length} Team updates`,
       });
     }
-    await sendPush({ env, send, uid: row.recipientUid, title: row.title, message: row.body });
-    await doc.ref.set({ status: 'sent', updatedAt: new Date(nowMs) }, { merge: true });
+    for (const doc of docs) {
+      await doc.ref.set({ status: 'sent', updatedAt: new Date(nowMs) }, { merge: true });
+    }
     sent += 1;
   }
   return sent;
@@ -78,4 +107,4 @@ async function deliverOutbox(db, { env = process.env, send = sendOneSignal, nowM
   return { sent: pending + digests, pending, digests, skipped: false };
 }
 
-module.exports = { canSend, deliverOutbox, deliverPending, deliverDigests };
+module.exports = { canSend, deliverOutbox, deliverPending, deliverDigests, teamAppUrl };

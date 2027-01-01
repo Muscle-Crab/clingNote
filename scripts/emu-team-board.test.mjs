@@ -179,7 +179,7 @@ await step('account deletion archives the owned workspace and revokes keys', asy
   const ws = await db.doc(`botWorkspaces/${globalThis.__ws}`).get();
   if (!ws.exists || ws.data().status !== 'archived') throw new Error('workspace not archived');
   const keys = await db.collection('botApiKeys').where('workspaceId', '==', globalThis.__ws).get();
-  if (keys.docs.some((d) => !d.data().revoked)) throw new Error('keys still active');
+  if (!keys.empty && keys.docs.some((d) => !d.data().revoked)) throw new Error('keys still active');
 });
 
 for (const r of results) console.log(r.join(' | '));

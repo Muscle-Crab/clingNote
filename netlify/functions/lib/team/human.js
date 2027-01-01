@@ -20,6 +20,8 @@ const taskLock = require('./taskLock');
 const jira = require('./jira');
 const { resolveLook, assertLook } = require('./avatars');
 const attachments = require('./attachments');
+const { listActivity } = require('./activity');
+const { ownerHome } = require('./ownerHome');
 
 const err = (status, code, message) => Object.assign(new Error(message), { status, code });
 const clip = (s, n) => String(s || '').trim().slice(0, n);
@@ -220,7 +222,7 @@ async function updateTicket(db, { workspaceId, uid, name, ticketId, patch, nowMs
   requireWrite(member);
   const ref = db.doc(P.ticket(workspaceId, ticketId));
   const snap = await loadHumanTicket(db, workspaceId, ticketId, uid);
-  const allowed = ['title', 'description', 'goal', 'acceptanceCriteria', 'outOfScope', 'stopIf', 'priority', 'repo', 'project', 'projectLinks', 'blockedByIds', 'childIds', 'parentId', 'important', 'rank', 'preferredBotId', 'proofRequired', 'labels'];
+  const allowed = ['title', 'description', 'goal', 'acceptanceCriteria', 'outOfScope', 'stopIf', 'priority', 'repo', 'project', 'projectLinks', 'blockedByIds', 'childIds', 'parentId', 'important', 'rank', 'preferredBotId', 'proofRequired', 'labels', 'category', 'notes'];
   const next = { updatedAt: new Date(nowMs), version: (snap.data().version || 1) + 1 };
   allowed.forEach((k) => { if (Object.prototype.hasOwnProperty.call(patch, k)) next[k] = patch[k]; });
   if (['project', 'projectLinks', 'repo', 'projectName', 'projectLink'].some((k) => Object.prototype.hasOwnProperty.call(patch, k))) {
@@ -237,6 +239,9 @@ async function updateTicket(db, { workspaceId, uid, name, ticketId, patch, nowMs
   }
   if (next.title) next.title = clip(next.title, 140);
   if (Object.prototype.hasOwnProperty.call(next, 'description')) next.description = clip(next.description, 2000);
+  if (Object.prototype.hasOwnProperty.call(patch, 'category')) next.category = patch.category === 'personal' ? 'personal' : 'work';
+  if (Object.prototype.hasOwnProperty.call(patch, 'notes')) next.notes = clip(patch.notes, 2000);
+  if (Object.prototype.hasOwnProperty.call(patch, 'repo')) next.repo = clip(patch.repo, 120);
   if (patch.requirementsBump) next.requirementsVersion = (snap.data().requirementsVersion || 1) + 1;
   await jira.syncTicketLinks(db, { workspaceId, ticketId, uid, patch, fields: next, nowMs });
   await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: 'ticket.update', ticketId, nowMs });
@@ -245,7 +250,11 @@ async function updateTicket(db, { workspaceId, uid, name, ticketId, patch, nowMs
 
 async function moveTicket(db, { workspaceId, uid, name, ticketId, status, nowMs = Date.now() }) {
   const member = await loadHuman(db, workspaceId, uid);
-  requireWrite(member);
+  const ticketSnap0 = await loadHumanTicket(db, workspaceId, ticketId, uid);
+  if (member.role !== 'owner') throw err(403, 'FORBIDDEN', 'Only the owner can move tickets');
+  if (status === 'in_progress' && (ticketSnap0.data().status === 'ready' || ticketSnap0.data().status === 'backlog')) {
+    return startTicketNow(db, { workspaceId, uid, name, ticketId, nowMs });
+  }
   const wsRef = db.doc(P.workspace(workspaceId));
   const ticketRef = db.doc(P.ticket(workspaceId, ticketId));
   await db.runTransaction(async (tx) => {
@@ -288,6 +297,87 @@ async function setBlocked(db, { workspaceId, uid, name, ticketId, blocked, reaso
   }, { merge: true });
   await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: blocked ? 'ticket.block' : 'ticket.unblock', ticketId, nowMs });
   return { ok: true };
+}
+
+async function pickStartBot(db, workspaceId, ticket, nowMs) {
+  const [members, statuses, pools] = await Promise.all([
+    db.collection(P.members(workspaceId)).get(),
+    db.collection(P.botStatusCol(workspaceId)).get(),
+    db.collection(P.pools(workspaceId)).get(),
+  ]);
+  const statusById = Object.fromEntries(statuses.docs.map((d) => [d.id, d.data()]));
+  const poolById = Object.fromEntries(pools.docs.map((d) => [d.id, d.data()]));
+  const idle = members.docs.map((d) => ({ id: d.id, ...d.data() })).filter((bot) => {
+    if (bot.type !== 'bot' || bot.status !== 'active' || bot.role === 'viewer') return false;
+    const st = statusById[bot.id] || {};
+    if (st.paused || st.activeTicketId || st.activeReviewTicketId) return false;
+    const pool = poolById[bot.accountId];
+    if (pool && pool.paused) return false;
+    return true;
+  });
+  const preferredId = ticket.preferredBotId || null;
+  if (preferredId) {
+    const preferred = idle.find((bot) => bot.id === preferredId);
+    if (preferred) return preferred;
+  }
+  if (!idle.length) return null;
+  idle.sort((a, b) => {
+    const loadA = (poolById[a.accountId] && poolById[a.accountId].activeCount) || 0;
+    const loadB = (poolById[b.accountId] && poolById[b.accountId].activeCount) || 0;
+    return loadA - loadB || String(a.id).localeCompare(String(b.id));
+  });
+  return idle[0];
+}
+
+async function startTicketNow(db, { workspaceId, uid, name, ticketId, nowMs = Date.now() }) {
+  const member = await loadHuman(db, workspaceId, uid);
+  if (member.role !== 'owner') throw err(403, 'FORBIDDEN', 'Only the owner can start a ticket now');
+  const snap = await loadHumanTicket(db, workspaceId, ticketId, uid);
+  const ticket = snap.data();
+  if (ticket.status !== 'ready' && ticket.status !== 'backlog') {
+    throw err(409, 'BAD_TRANSITION', 'Only Ready or Backlog tickets can start now');
+  }
+  if (ticket.status === 'backlog') {
+    await db.doc(P.ticket(workspaceId, ticketId)).set({ status: 'ready', updatedAt: new Date(nowMs) }, { merge: true });
+  }
+  const bot = await pickStartBot(db, workspaceId, ticket, nowMs);
+  const ws = (await db.doc(P.workspace(workspaceId)).get()).data() || {};
+  if (!bot) {
+    await db.doc(P.ticket(workspaceId, ticketId)).set({
+      status: 'ready', nextUp: true, nextUpReason: 'Next up, all bots busy', updatedAt: new Date(nowMs),
+    }, { merge: true });
+    const { outboxRecord, writeOutbox } = require('./outbox');
+    await db.runTransaction(async (tx) => {
+      writeOutbox(tx, db, outboxRecord({
+        eventId: `${workspaceId}_${ticketId}_next_up_busy`,
+        workspaceId, type: 'ticket.next_up_busy', recipientUid: ws.ownerUid || uid, ticketId,
+        title: 'All bots busy',
+        body: `All bots busy. '${ticket.title}' is next up`,
+        nowMs, notificationSettings: ws.notificationSettings || {},
+      }));
+    });
+    await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: 'ticket.next_up', ticketId, nowMs });
+    return { ok: true, status: 'ready', started: false, nextUp: true, reason: 'Next up, all bots busy' };
+  }
+  const result = await claims.assignTicket(db, {
+    workspaceId, botId: bot.id, ticketId, assignedBy: uid, balanceOverride: !!ticket.preferredBotId,
+    idempotencyKey: `start-${ticketId}-${bot.id}-${nowMs}`, nowMs,
+  });
+  await db.doc(P.ticket(workspaceId, ticketId)).set({ nextUp: false, nextUpReason: null }, { merge: true });
+  const { outboxRecord, writeOutbox } = require('./outbox');
+  await db.runTransaction(async (tx) => {
+    writeOutbox(tx, db, outboxRecord({
+      eventId: `${workspaceId}_${ticketId}_wake_${bot.id}_${nowMs}`,
+      workspaceId, type: 'bot.wake', recipientBotId: bot.id, ticketId, botId: bot.id,
+      title: 'Wake', body: `${bot.displayName || bot.id} should start ${ticket.key || ticketId}`,
+      nowMs,
+    }));
+  });
+  await writeAudit(db, {
+    workspaceId, actorType: 'bot', actorId: bot.id, actorName: bot.verifiedName || bot.displayName || bot.id,
+    action: 'ticket.started', ticketId, detail: { startedBy: uid }, nowMs,
+  });
+  return { ok: true, status: 'in_progress', started: true, botId: bot.id, claim: result };
 }
 
 async function assignTicket(db, { workspaceId, uid, name, ticketId, botId, nowMs = Date.now() }) {
@@ -550,6 +640,7 @@ async function addTrustedAccount(db, ctx) { return trusted.addTrustedAccount(db,
 async function removeTrustedAccount(db, ctx) { return trusted.removeTrustedAccount(db, ctx); }
 async function setWakeUrl(db, ctx) { return wake.setWakeUrl(db, ctx); }
 async function testWake(db, ctx) { return wake.testWake(db, ctx); }
+async function ownerHomeView(db, ctx) { return ownerHome(db, ctx); }
 
 const ACTIONS = {
   session, bootstrap, setPilotRepo, board, createTicket, updateTicket, moveTicket, setBlocked,
@@ -558,7 +649,7 @@ const ACTIONS = {
   postMessage, listMessages, listPersonal, createPersonal, importPersonal, acceptPersonalImport,
   taskLockStatus, setTaskLock, completePersonal, emergencyUnlock, noteLockAppsChanged,
   setMemberRole, reassignLive, rankTicket, ownerDashboard, attachScreenshot, readScreenshot, renameAccountLabel,
-  addTrustedAccount, removeTrustedAccount, setWakeUrl, testWake,
+  addTrustedAccount, removeTrustedAccount, setWakeUrl, testWake, ownerHome: ownerHomeView, listActivity, startTicketNow,
 };
 
 const IDENTITY_FIELDS = ['uid', 'email', 'name', 'emailVerified', 'email_verified', 'nowMs'];
