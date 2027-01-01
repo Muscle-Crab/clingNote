@@ -24,5 +24,11 @@ assert.strictEqual(morningReached({ morningTime: '07:00', timeZone: 'UTC' }, Dat
 assert.strictEqual(morningReached({ morningTime: '07:00', timeZone: 'UTC' }, Date.parse('2027-01-01T07:00:00Z')), true);
 const profile = fs.readFileSync('src/views/Profile.vue', 'utf8');
 assert.ok(profile.includes('data-test="must-do-lock-row"'));
+const tap = fs.readFileSync('src/utils/notifTap.js', 'utf8');
+const lock = fs.readFileSync('src/utils/mustDoLock.js', 'utf8');
+assert.ok(tap.includes('syncMustDoLock()'));
+assert.ok(!tap.includes('liftMustDoLock()'));
+assert.ok(lock.includes('syncMustDoLock()'));
+assert.ok(lock.includes('openMustDos'));
 assert.ok(fs.readFileSync('ios/App/App/App.entitlements', 'utf8').includes('com.apple.developer.family-controls'));
 console.log('team task lock tests passed');
