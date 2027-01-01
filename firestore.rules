@@ -692,6 +692,7 @@ service cloud.firestore {
     match /botDigests/{id} { allow read, write: if false; }
     match /botGithubTokens/{botId} { allow read, write: if false; }
     match /botWorkSecrets/{id} { allow read, write: if false; }
+    match /botRateLimits/{id} { allow read, write: if false; }
     match /botTaskLocks/{uid} { allow read, write: if false; }
     // ===== ClingNote Team (bot workspace) END =====
 

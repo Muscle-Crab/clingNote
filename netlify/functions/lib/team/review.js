@@ -144,6 +144,26 @@ async function submitForReview(db, { workspaceId, botId, ticketId, leaseId, atte
     const reviewerStatusSnap = await tx.get(db.doc(P.botStatus(workspaceId, reviewer.id)));
     const pools = { [status.accountId]: { id: status.accountId, ref: poolSnap.ref, data: poolSnap.exists ? poolSnap.data() : { activeCount: 1, idleBotIds: [] } } };
     const ws = wsSnap.exists ? wsSnap.data() : {};
+    if (round > 3) {
+      tx.set(db.collection(P.handoffs(workspaceId, ticketId)).doc(), {
+        done: String(handoff.done), next: String(handoff.next), blockers: 'review round limit',
+        branch: liveTicket.exists && liveTicket.data().attempt ? liveTicket.data().attempt.branch : null,
+        authorBotId: botId, attempt, createdAt: new Date(nowMs),
+      });
+      claims.releaseLeaseInTx(tx, db, {
+        workspaceId, botId, status, ticketSnap: liveTicket, pools, nowMs, reason: 'Review round limit reached',
+        markInterrupted: false, blockTicket: true, notifyOwner: false, ws, nextStatus: 'ready',
+      });
+      if (ws.ownerUid) {
+        tx.set(db.doc(P.outbox(`${workspaceId}_${ticketId}_review_cap`)), {
+          eventId: `${workspaceId}_${ticketId}_review_cap`, workspaceId, channel: 'urgent', type: 'needs.owner',
+          recipientUid: ws.ownerUid, ticketId, botId, title: 'Review rounds exhausted',
+          body: `${ticket.key || ticketId} reached 3 review rounds`, status: 'pending',
+          createdAt: new Date(nowMs), updatedAt: new Date(nowMs),
+        });
+      }
+      return { limited: true };
+    }
     const cap = ws.reviewWipLimit || DEFAULTS.reviewWipLimit;
     const count = ws.reviewCount || 0;
     if (count >= cap) throw err(409, 'REVIEW_WIP_LIMIT', 'Review queue is full');
@@ -177,8 +197,9 @@ async function submitForReview(db, { workspaceId, botId, ticketId, leaseId, atte
         activeReviewTicketId: ticketId, state: 'reviewing', updatedAt: new Date(nowMs),
       }, { merge: true });
     }
-    return { busy };
+    return { limited: false, busy };
   });
+  if (outcome.limited) throw err(409, 'REVIEW_ROUND_LIMIT', 'Review rounds are capped at 3');
   if (!outcome.busy) {
     const inbox = require('./inbox');
     await inbox.enqueue(db, {

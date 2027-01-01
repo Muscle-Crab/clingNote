@@ -202,6 +202,7 @@ function allowBotCreateFields(fields = {}) {
 
 async function createTicket(db, auth, { fields, nowMs }) {
   requireScope(auth.scopes, 'tickets:write');
+  await require('./usage').hitLimit(db, { workspaceId: auth.workspaceId, botId: auth.botId, kind: 'create', nowMs });
   if (auth.bot.role === 'viewer') throw err(403, 'NOT_ELIGIBLE', 'Viewer bots cannot create tickets');
   const ticketId = `t_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
   const safe = allowBotCreateFields(fields);
@@ -291,6 +292,35 @@ async function route(db, auth, { method, path, query, body, headers, nowMs = Dat
       text: body && body.text, reason: body && body.reason, nowMs,
       author: { type: 'bot', id: auth.botId, name: auth.bot.displayName },
     });
+  }
+  if (method === 'POST' && p === '/out-of-usage') {
+    requireScope(auth.scopes, 'tickets:claim');
+    const usage = require('./usage');
+    const statusSnap = await db.doc(P.botStatus(auth.workspaceId, auth.botId)).get();
+    const status = statusSnap.exists ? await claims.resolveBotStatus(db, auth.workspaceId, auth.botId, statusSnap.data()) : {};
+    if (status.activeTicketId && body && body.done && body.next) {
+      await claims.checkpoint(db, {
+        workspaceId: auth.workspaceId, botId: auth.botId, ticketId: status.activeTicketId,
+        leaseId, attempt, fencingToken, done: body.done, next: body.next,
+        lastCommit: body.lastCommit, openQuestions: body.openQuestions, nowMs,
+      });
+    }
+    let released = null;
+    if (status.activeTicketId && status.leaseId) {
+      released = await claims.releaseLease(db, {
+        workspaceId: auth.workspaceId, botId: auth.botId, leaseId: status.leaseId,
+        attempt: attempt || (body && body.attempt), fencingToken: fencingToken || (body && body.fencingToken),
+        idempotencyKey: idem || `usage-${auth.botId}-${nowMs}`,
+        handoff: { done: (body && body.done) || 'Out of usage', next: (body && body.next) || 'Resume later', blockers: 'out_of_usage' },
+        nowMs,
+      });
+    }
+    await usage.markOutOfUsage(db, { workspaceId: auth.workspaceId, botId: auth.botId, accountId: auth.bot.accountId, nowMs });
+    return { ok: true, released: !!(released && released.released), ticketId: released && released.ticketId };
+  }
+  if (method === 'POST' && p === '/usage/check-in') {
+    requireScope(auth.scopes, 'workspace:read');
+    return require('./usage').checkIn(db, { workspaceId: auth.workspaceId, botId: auth.botId, nowMs });
   }
   if (method === 'POST' && p === '/resume') {
     requireScope(auth.scopes, 'tickets:claim');

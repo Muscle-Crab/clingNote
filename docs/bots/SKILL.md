@@ -40,6 +40,8 @@ Use this skill whenever you work on ClingNote Team tickets.
 - `resume_ticket` — resume the held ticket with a rotated lease credential
 - `get_project_profile` — read project links, commands, conventions, and decisions
 - `append_project_decision` — append a decision; only the owner changes rules
+- `out_of_usage` — checkpoint, release without a failure count, and mark the account unavailable
+- `usage_check_in` — mark the account available again
 
 Mutating claim, handoff, and heartbeat calls need an idempotency key. Lease writes also need the current `leaseId`, `attempt`, and `fencingToken`.
 
