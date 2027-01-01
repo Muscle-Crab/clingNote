@@ -31,7 +31,7 @@ export async function liftMustDoLock() {
   return status;
 }
 
-export async function clearEmergencyAfterAppPick() {
+export async function bumpLockSelectionBeforeSave() {
   const { auth } = await import('@/firebaseConfig');
   if (!auth.currentUser) return { ok: true, skipped: true };
   let last;

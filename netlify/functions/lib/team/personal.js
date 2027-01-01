@@ -146,6 +146,10 @@ async function createPersonal(db, { workspaceId, uid, name, fields, nowMs = Date
     },
   });
   await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: 'personal.create', ticketId, nowMs });
+  if (ticket.mustDo || ticket.important) {
+    const taskLock = require('./taskLock');
+    await taskLock.noteLockStateChanged(db, uid, nowMs);
+  }
   return { ticketId, ticket };
 }
 
