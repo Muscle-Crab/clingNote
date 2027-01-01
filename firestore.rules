@@ -589,6 +589,14 @@ service cloud.firestore {
         allow read: if teamHumanMember(workspaceId);
         allow write: if false;
       }
+      match /channels/{channelId} {
+        allow read: if teamHumanMember(workspaceId);
+        allow write: if false;
+        match /messages/{messageId} {
+          allow read: if teamHumanMember(workspaceId);
+          allow write: if false;
+        }
+      }
     }
 
     match /botUserWorkspaces/{uid} {
