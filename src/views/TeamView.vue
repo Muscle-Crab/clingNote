@@ -45,6 +45,8 @@
             <option value="blocked">Blocked</option>
             <option value="mine">Assigned</option>
             <option value="urgent">Urgent</option>
+            <option value="personal">Personal</option>
+            <option value="work">Work</option>
           </select>
         </label>
         <label class="tm-filter tm-filter--repo">Repo
@@ -67,6 +69,7 @@
               <em v-if="t.blocked">Blocked</em>
               <em>{{ t.priority }}</em>
               <AssigneeChip :ticket="t" :members="board.members" :test-id="'ticket-chip-' + t.id" />
+              <em>{{ t.category === 'personal' ? 'Personal' : 'Work' }}</em>
             </span>
           </button>
         </section>
@@ -86,7 +89,11 @@
           <select v-model="form.priority"><option>urgent</option><option>high</option><option selected>normal</option><option>low</option></select>
         </label>
         <label class="tm-check"><input v-model="form.important" type="checkbox" /> Important</label>
-        <label>Repo <input v-model="form.repo" /></label>
+        <label>Category
+          <select v-model="form.category" data-test="team-new-category"><option value="work">Work</option><option value="personal">Personal</option></select>
+        </label>
+        <label>Notes <input v-model="form.notes" maxlength="2000" data-test="team-new-notes" placeholder="Optional notes" /></label>
+        <label>Repo <input v-model="form.repo" placeholder="Optional" /></label>
         <div class="tm-row">
           <button type="button" class="tm-mini" @click="creating = false">Cancel</button>
           <button type="submit" class="tm-btn" data-test="team-new-save" :disabled="busy || demo">Save</button>
@@ -125,6 +132,7 @@
           <button type="button" class="tm-btn" data-test="ticket-approve" :disabled="busy || demo" @click="approve">Approve</button>
           <button type="button" class="tm-mini" data-test="ticket-changes" :disabled="busy || demo" @click="changes">Request changes</button>
         </div>
+        <p v-for="ev in selectedActivity" :key="ev.id" class="tm-muted" data-test="ticket-activity">{{ ev.actorName }} · {{ ev.action }}</p>
         <button type="button" class="tm-mini" @click="openMessages('ticket_' + selected.id)">Ticket chat</button>
         <button type="button" class="tm-mini" @click="selected = null">Close</button>
       </div>
@@ -167,7 +175,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, onBeforeUnmount, reactive, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { teamApi } from '@/composables/useTeam';
 import { TEAM_DEMO } from '@/utils/teamDemo';
@@ -187,7 +195,9 @@ const creating = ref(false);
 const selected = ref(null);
 const selectedPr = ref(null);
 const screenshots = ref([]);
-const form = reactive({ title: '', description: '', goal: '', acceptance: '', outOfScope: '', stopIf: '', priority: 'normal', important: false, repo: 'Muscle-Crab/clingNote' });
+const form = reactive({ title: '', description: '', goal: '', acceptance: '', outOfScope: '', stopIf: '', priority: 'normal', important: false, repo: '', category: 'work', notes: '' });
+const selectedActivity = ref([]);
+let refreshTimer = null;
 const shapes = SHAPES;
 const colors = COLORS;
 const isOwner = computed(() => board.value.me && board.value.me.role === 'owner');
@@ -233,6 +243,8 @@ const ticketsIn = (status) => (board.value.tickets || []).filter((t) => {
   if (filter.value === 'blocked') return !!t.blocked;
   if (filter.value === 'mine') return !!t.assigneeBotId;
   if (filter.value === 'urgent') return t.priority === 'urgent';
+  if (filter.value === 'personal') return t.category === 'personal';
+  if (filter.value === 'work') return (t.category || 'work') === 'work';
   return true;
 }).sort((a, b) => (a.rank || 0) - (b.rank || 0));
 
@@ -330,18 +342,26 @@ const toggleScope = (bot, scope, on) => run(async () => {
 const open = async (t) => {
   selected.value = t;
   selectedPr.value = t.pr || null;
+  selectedActivity.value = [];
   if (demo.value) return;
-  try { const d = await teamApi('ticketDetail', { workspaceId: workspaceId.value, ticketId: t.id }); selected.value = d.ticket; selectedPr.value = d.pr; screenshots.value = d.screenshots || []; } catch (e) { error.value = e.message; }
+  try {
+    const d = await teamApi('ticketDetail', { workspaceId: workspaceId.value, ticketId: t.id });
+    selected.value = d.ticket; selectedPr.value = d.pr; screenshots.value = d.screenshots || [];
+    if (board.value.me && board.value.me.role === 'owner') {
+      const act = await teamApi('listActivity', { workspaceId: workspaceId.value, ticketId: t.id });
+      selectedActivity.value = act.events || [];
+    }
+  } catch (e) { error.value = e.message; }
 };
 const approveMerge = () => run(async () => { await teamApi('approvePrMerge', { workspaceId: workspaceId.value, prId: selectedPr.value.id }); selected.value = null; selectedPr.value = null; });
 const create = () => run(async () => {
   await teamApi('createTicket', { workspaceId: workspaceId.value, fields: {
     title: form.title, description: form.description, goal: form.goal, outOfScope: form.outOfScope, stopIf: form.stopIf, priority: form.priority,
-    important: form.important, repo: form.repo, status: 'backlog',
+    important: form.important, repo: form.repo, category: form.category, notes: form.notes, status: 'backlog',
     acceptanceCriteria: form.acceptance.split('\n').map((s) => s.trim()).filter(Boolean),
   } });
   creating.value = false;
-  form.title = ''; form.description = ''; form.goal = ''; form.acceptance = '';
+  form.title = ''; form.description = ''; form.goal = ''; form.acceptance = ''; form.notes = ''; form.repo = ''; form.category = 'work';
 });
 const setLook = (botId, patch) => run(() => teamApi('setBotLook', { workspaceId: workspaceId.value, botId, ...patch }));
 const move = (status) => run(async () => { await teamApi('moveTicket', { workspaceId: workspaceId.value, ticketId: selected.value.id, status }); selected.value = null; });
@@ -353,12 +373,23 @@ const rankBy = (delta) => run(async () => {
 const approve = () => run(async () => { await teamApi('approveTicket', { workspaceId: workspaceId.value, ticketId: selected.value.id }); selected.value = null; });
 const changes = () => run(async () => { await teamApi('requestChanges', { workspaceId: workspaceId.value, ticketId: selected.value.id }); selected.value = null; });
 
+const refreshIfVisible = () => {
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+  if (!workspaceId.value || demo.value || busy.value) return;
+  load();
+};
 onMounted(() => {
   const theme = route.query.theme;
   if (theme === 'light' || theme === 'dark') document.documentElement.setAttribute('data-theme', theme);
   lightTheme.value = document.documentElement.getAttribute('data-theme') === 'light';
   if (demo.value && route.query.create === '1') creating.value = true;
   load();
+  refreshTimer = setInterval(refreshIfVisible, 15000);
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', refreshIfVisible);
+});
+onBeforeUnmount(() => {
+  if (refreshTimer) clearInterval(refreshTimer);
+  if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', refreshIfVisible);
 });
 </script>
 

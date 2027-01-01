@@ -16,6 +16,7 @@ const taskLock = require('./taskLock');
 const jira = require('./jira');
 const { resolveLook, assertLook } = require('./avatars');
 const attachments = require('./attachments');
+const { listActivity } = require('./activity');
 
 const err = (status, code, message) => Object.assign(new Error(message), { status, code });
 const clip = (s, n) => String(s || '').trim().slice(0, n);
@@ -209,7 +210,7 @@ async function updateTicket(db, { workspaceId, uid, name, ticketId, patch, nowMs
   requireWrite(member);
   const ref = db.doc(P.ticket(workspaceId, ticketId));
   const snap = await loadHumanTicket(db, workspaceId, ticketId, uid);
-  const allowed = ['title', 'description', 'goal', 'acceptanceCriteria', 'outOfScope', 'stopIf', 'priority', 'repo', 'blockedByIds', 'childIds', 'parentId', 'important', 'rank', 'preferredBotId', 'proofRequired', 'labels'];
+  const allowed = ['title', 'description', 'goal', 'acceptanceCriteria', 'outOfScope', 'stopIf', 'priority', 'repo', 'blockedByIds', 'childIds', 'parentId', 'important', 'rank', 'preferredBotId', 'proofRequired', 'labels', 'category', 'notes'];
   const next = { updatedAt: new Date(nowMs), version: (snap.data().version || 1) + 1 };
   allowed.forEach((k) => { if (Object.prototype.hasOwnProperty.call(patch, k)) next[k] = patch[k]; });
   if (Object.prototype.hasOwnProperty.call(patch, 'labels')) {
@@ -223,6 +224,9 @@ async function updateTicket(db, { workspaceId, uid, name, ticketId, patch, nowMs
   }
   if (next.title) next.title = clip(next.title, 140);
   if (Object.prototype.hasOwnProperty.call(next, 'description')) next.description = clip(next.description, 2000);
+  if (Object.prototype.hasOwnProperty.call(patch, 'category')) next.category = patch.category === 'personal' ? 'personal' : 'work';
+  if (Object.prototype.hasOwnProperty.call(patch, 'notes')) next.notes = clip(patch.notes, 2000);
+  if (Object.prototype.hasOwnProperty.call(patch, 'repo')) next.repo = clip(patch.repo, 120);
   if (patch.requirementsBump) next.requirementsVersion = (snap.data().requirementsVersion || 1) + 1;
   await jira.syncTicketLinks(db, { workspaceId, ticketId, uid, patch, fields: next, nowMs });
   await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: 'ticket.update', ticketId, nowMs });
@@ -538,7 +542,7 @@ const ACTIONS = {
   setBotPaused, stopBot, ticketDetail, linkPr, approvePrMerge, setMergeApproval, saveGithubToken,
   postMessage, listMessages, listPersonal, createPersonal, importPersonal, acceptPersonalImport,
   taskLockStatus, setTaskLock, completePersonal, emergencyUnlock, noteLockAppsChanged,
-  setMemberRole, reassignLive, rankTicket, ownerDashboard, attachScreenshot, readScreenshot,
+  setMemberRole, reassignLive, rankTicket, ownerDashboard, attachScreenshot, readScreenshot, listActivity,
 };
 
 const IDENTITY_FIELDS = ['uid', 'email', 'name', 'emailVerified', 'email_verified', 'nowMs'];

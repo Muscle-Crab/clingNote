@@ -6,10 +6,12 @@ const { DEFAULTS } = require('./defaults');
 
 const canSend = (env = process.env) => env.TEAM_NOTIFY_SEND === '1' && env.CI !== 'true' && env.CI !== '1';
 
+const teamAppUrl = (env = process.env) => String(env.TEAM_APP_URL || 'https://clingnote.netlify.app').replace(/\/+$/, '');
+
 async function sendPush({ env, send, uid, title, message }) {
   const payload = buildPayload({
     appId: env.ONESIGNAL_APP_ID, uid, kind: 'self',
-    title, message, url: 'https://clingnot.netlify.app/team',
+    title, message, url: `${teamAppUrl(env)}/team`,
   });
   await send(payload);
 }
@@ -78,4 +80,4 @@ async function deliverOutbox(db, { env = process.env, send = sendOneSignal, nowM
   return { sent: pending + digests, pending, digests, skipped: false };
 }
 
-module.exports = { canSend, deliverOutbox, deliverPending, deliverDigests };
+module.exports = { canSend, deliverOutbox, deliverPending, deliverDigests, teamAppUrl };

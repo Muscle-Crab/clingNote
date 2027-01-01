@@ -85,6 +85,10 @@ Already built before this slice: human roles owner/admin/member/viewer, bot role
 
 This slice adds owner role changes, bot-to-bot handoff with notes, owner reassignment of live work, child-ticket linking, backlog rank controls, an urgent filter, a compact owner dashboard, and a handoff-to-review automation that still respects the review cap.
 
+Owner activity: `listActivity` is owner-only. It returns audit events in time order and drops personal tickets and DMs. The ticket detail sheet shows that history. `/team` refreshes while the page is visible. Push links use `TEAM_APP_URL` (default `https://clingnote.netlify.app`) plus `/team`.
+
+Tickets are not GitHub-only. A ticket never requires a repo or PR. Every ticket has `category` `personal` or `work` (bot tickets default to `work`). An optional free-text `notes` field is allowed.
+
 ## Tests
 
 ```

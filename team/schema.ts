@@ -172,6 +172,8 @@ export interface BotTicket {
   outOfScope: string;
   stopIf: string;
   repo: string;
+  category: 'personal' | 'work';
+  notes: string;
   targetBranch: string;
   proofRequired: string;
   priority: TicketPriority;
