@@ -110,7 +110,7 @@ async function createTicket(db, { workspaceId, ticketId, projectId, fields, nowM
     proofRequired: fields.proofRequired || '', priority: fields.priority || 'normal',
     labels: fields.labels || [], reporterId: fields.reporterId, assigneeBotId: fields.assigneeBotId || null,
     preferredBotId: fields.preferredBotId || null, parentId: fields.parentId || null,
-    blockedByIds: fields.blockedByIds || [], childIds: fields.childIds || [],
+    blockedByIds: fields.blockedByIds || [], childIds: [],
     status: fields.status || 'ready',
     blocked: !!fields.blocked, blockedReason: fields.blockedReason || null,
     changesRequested: !!fields.changesRequested, interrupted: false, waitingForReviewSlot: false,

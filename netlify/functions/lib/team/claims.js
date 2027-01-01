@@ -274,6 +274,19 @@ function depsOk(ticket, depSnaps) {
   return (ticket.blockedByIds || []).every((id) => depSnaps[id] && depSnaps[id].exists && depSnaps[id].data().status === 'done');
 }
 
+function assertClaimTarget({ ticket, bot, depSnaps, pool, allowInProgress = false, ignoreAssignee = false }) {
+  if (!ticket) throw err(404, 'NOT_FOUND', 'Ticket not found');
+  if (!canAccessTicket({ type: 'bot', id: bot.id }, ticket)) throw err(404, 'NOT_FOUND', 'Ticket not found');
+  const statusOk = ticket.status === 'ready' || (allowInProgress && ticket.status === 'in_progress');
+  if (!statusOk || ticket.blocked) throw err(409, 'TICKET_NOT_CLAIMABLE', 'Ticket is not claimable');
+  if (!ignoreAssignee && ticket.assigneeBotId && ticket.assigneeBotId !== bot.id) {
+    throw err(409, 'TICKET_NOT_CLAIMABLE', 'Ticket is not claimable');
+  }
+  if (!roleCardAllows(bot.roleCard, ticket)) throw err(403, 'NOT_ELIGIBLE', 'Ticket is outside this bot role card');
+  if (!depsOk(ticket, depSnaps)) throw err(409, 'TICKET_BLOCKED', 'Ticket dependencies are not done');
+  if (pool && pool.data && pool.data.paused) throw err(409, 'POOL_PAUSED', 'Account pool is paused');
+}
+
 function pickFromReady({ ticketId, ticketSnaps, readyDocs, botId, bot, depSnaps }) {
   if (ticketId) {
     const snap = ticketSnaps[ticketId];
@@ -360,6 +373,13 @@ async function claimInternal(db, opts) {
       if (anyCode) throw err(409, 'REVIEW_WIP_LIMIT', 'Review queue is full');
     }
 
+    if (ticketId && ticketSnaps[ticketId] && ticketSnaps[ticketId].exists) {
+      assertClaimTarget({
+        ticket: { id: ticketId, ...ticketSnaps[ticketId].data() },
+        bot: { id: botId, ...bundle.bot },
+        depSnaps, pool: poolEntry,
+      });
+    }
     const picked = pickFromReady({ ticketId, ticketSnaps, readyDocs, botId, bot: bundle.bot, depSnaps });
     if ((picked.data.kind || 'code') === 'code' && reviewFull) {
       throw err(409, 'REVIEW_WIP_LIMIT', 'Review queue is full');
@@ -461,24 +481,25 @@ async function reassignLiveTicket(db, { workspaceId, ticketId, botId, assignedBy
       : null;
     const target = await loadWorkspaceBundle(tx, db, workspaceId, botId);
     const { pools, statuses } = await loadPoolsAndBots(tx, db, workspaceId);
+    const depSnaps = await readDependencies(tx, db, workspaceId, [ticket]);
     const sourceHoldsThis = !!(sourceStatus && sourceStatus.activeTicketId === ticketId);
     const sourceTicketSnap = sourceHoldsThis ? ticketSnap : null;
-    const sourcePoolSnap = sourceHoldsThis && sourceStatus.accountId
-      ? await tx.get(db.doc(P.pool(workspaceId, sourceStatus.accountId)))
-      : null;
     const liveTarget = statuses[botId] ? statuses[botId].data : target.status;
     const targetBusy = busyWithLiveLease(liveTarget, nowMs) && !(sourceHoldsThis && sourceBotId === botId);
     if (targetBusy) throw err(409, 'BOT_BUSY', 'Bot already holds an active ticket or review');
+    const targetPool = pools[target.bot.accountId];
+    assertClaimTarget({
+      ticket: { id: ticketId, ...ticket },
+      bot: { id: botId, ...target.bot },
+      depSnaps, pool: targetPool, allowInProgress: sourceHoldsThis, ignoreAssignee: true,
+    });
+    if (!sourceHoldsThis && ticket.status === 'in_progress') throw err(409, 'TICKET_NOT_CLAIMABLE', 'Ticket is not claimable');
+    const reviewSettings = settingsOf(target.ws);
+    const reviewFull = (target.ws.reviewCount || 0) >= (target.ws.reviewWipLimit || reviewSettings.reviewWipLimit);
+    if ((ticket.kind || 'code') === 'code' && reviewFull) throw err(409, 'REVIEW_WIP_LIMIT', 'Review queue is full');
     if (sourceHoldsThis) {
-      const poolsForRelease = {
-        [sourceStatus.accountId]: {
-          id: sourceStatus.accountId,
-          ref: sourcePoolSnap.ref,
-          data: sourcePoolSnap.exists ? sourcePoolSnap.data() : { activeCount: 1, idleBotIds: [] },
-        },
-      };
       releaseLeaseInTx(tx, db, {
-        workspaceId, botId: sourceBotId, status: sourceStatus, ticketSnap: sourceTicketSnap, pools: poolsForRelease, nowMs,
+        workspaceId, botId: sourceBotId, status: sourceStatus, ticketSnap: sourceTicketSnap, pools, nowMs,
         reason: 'reassigned by owner', markInterrupted: false, blockTicket: false, notifyOwner: false, ws: target.ws,
       });
     } else {
@@ -524,7 +545,6 @@ async function reassignLiveTicket(db, { workspaceId, ticketId, botId, assignedBy
       workspaceId, leaseId, ticketId, botId, attempt: attemptNumber,
       fencingTokenHash: hashToken(fencingToken), status: 'active', expiresAt, maxUntil, createdAt: new Date(nowMs),
     });
-    const targetPool = pools[target.bot.accountId];
     if (targetPool) applyPoolDelta(tx, targetPool, { activeDelta: 1, idleRemove: botId, nowMs });
     return {
       ticketId, key: ticket.key, attempt: attemptNumber, leaseId, fencingToken,

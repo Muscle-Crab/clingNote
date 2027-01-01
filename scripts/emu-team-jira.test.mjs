@@ -103,6 +103,72 @@ await step('childIds cannot point at another member personal ticket', async () =
   }
 });
 
+await step('same-pool reassign keeps one active lease and idle counts', async () => {
+  await model.addBotMember(db, { workspaceId, botId: 'bot_peer', ownerUid: owner.uid, displayName: 'Peer', accountId: 'acct-grok-1', role: 'worker' });
+  await dispatch(db, owner, { action: 'stopBot', workspaceId, botId: 'bot_crabby' });
+  await dispatch(db, owner, { action: 'setBotPaused', workspaceId, botId: 'bot_crabby', paused: false });
+  await dispatch(db, owner, { action: 'stopBot', workspaceId, botId: 'bot_peer' });
+  await dispatch(db, owner, { action: 'setBotPaused', workspaceId, botId: 'bot_peer', paused: false });
+  const live = await dispatch(db, owner, { action: 'createTicket', workspaceId, fields: { title: 'Same pool', status: 'ready' } });
+  await dispatch(db, owner, { action: 'assignTicket', workspaceId, ticketId: live.ticketId, botId: 'bot_crabby' });
+  await dispatch(db, owner, { action: 'reassignLive', workspaceId, ticketId: live.ticketId, botId: 'bot_peer' });
+  const pool = (await db.doc(`botWorkspaces/${workspaceId}/pools/acct-grok-1`).get()).data();
+  if (pool.activeCount !== 1) throw new Error(`same-pool reassign left activeCount ${pool.activeCount}`);
+  if ((pool.idleBotIds || []).includes('bot_peer')) throw new Error('target stayed idle after same-pool reassign');
+  if (!(pool.idleBotIds || []).includes('bot_crabby')) throw new Error('source did not return to idle');
+});
+
+await step('reassign rejects done and blocked tickets', async () => {
+  await dispatch(db, owner, { action: 'stopBot', workspaceId, botId: 'bot_helper' });
+  await dispatch(db, owner, { action: 'setBotPaused', workspaceId, botId: 'bot_helper', paused: false });
+  const done = await dispatch(db, owner, { action: 'createTicket', workspaceId, fields: { title: 'Already done', status: 'ready' } });
+  await db.doc(`botWorkspaces/${workspaceId}/tickets/${done.ticketId}`).set({ status: 'done' }, { merge: true });
+  try {
+    await dispatch(db, owner, { action: 'reassignLive', workspaceId, ticketId: done.ticketId, botId: 'bot_helper' });
+    throw new Error('reassigned a done ticket');
+  } catch (e) {
+    if (e.code !== 'TICKET_NOT_CLAIMABLE') throw e;
+  }
+  const blocked = await dispatch(db, owner, { action: 'createTicket', workspaceId, fields: { title: 'Blocked work', status: 'ready' } });
+  await dispatch(db, owner, { action: 'setBlocked', workspaceId, ticketId: blocked.ticketId, blocked: true, reason: 'wait' });
+  try {
+    await dispatch(db, owner, { action: 'reassignLive', workspaceId, ticketId: blocked.ticketId, botId: 'bot_helper' });
+    throw new Error('reassigned a blocked ticket');
+  } catch (e) {
+    if (e.code !== 'TICKET_NOT_CLAIMABLE') throw e;
+  }
+});
+
+await step('create ignores unchecked childIds and reads hide personal children', async () => {
+  const secret = await dispatch(db, owner, { action: 'createPersonal', workspaceId, fields: { title: 'Owner secret', assignee: 'me' } });
+  const created = await dispatch(db, owner, {
+    action: 'createTicket', workspaceId,
+    fields: { title: 'Parent with kids', status: 'ready', childIds: [secret.ticketId] },
+  });
+  const stored = (await db.doc(`botWorkspaces/${workspaceId}/tickets/${created.ticketId}`).get()).data();
+  if ((stored.childIds || []).includes(secret.ticketId)) throw new Error('createTicket stored an unchecked personal child id');
+  const child = await dispatch(db, owner, { action: 'createTicket', workspaceId, fields: { title: 'Soon personal', status: 'ready', parentId: created.ticketId } });
+  await dispatch(db, owner, { action: 'updateTicket', workspaceId, ticketId: child.ticketId, patch: { labels: ['personal'] } });
+  const parent = (await db.doc(`botWorkspaces/${workspaceId}/tickets/${created.ticketId}`).get()).data();
+  if ((parent.childIds || []).includes(child.ticketId)) throw new Error('personal child id stayed on the parent doc');
+  await db.doc(`botWorkspaces/${workspaceId}/tickets/${created.ticketId}`).set({ childIds: [child.ticketId] }, { merge: true });
+  await model.addHumanMember(db, { workspaceId, uid: 'ZZJIRAMember', displayName: 'Member', role: 'member' });
+  const member = { uid: 'ZZJIRAMember', email: 'member@example.test', name: 'Member' };
+  const board = await dispatch(db, member, { action: 'board', workspaceId });
+  const row = board.tickets.find((t) => t.id === created.ticketId);
+  if (!row || (row.childIds || []).includes(child.ticketId)) throw new Error('board returned a personal child id');
+  const ownerBoard = await dispatch(db, owner, { action: 'board', workspaceId });
+  const ownerRow = ownerBoard.tickets.find((t) => t.id === created.ticketId);
+  if (!ownerRow || (ownerRow.childIds || []).includes(child.ticketId)) throw new Error('owner board returned a personal child id');
+  const issued = await dispatch(db, owner, { action: 'issueKey', workspaceId, botId: 'bot_crabby' });
+  const auth = await botApi.authenticate(db, issued.token);
+  const listed = await botApi.route(db, auth, { method: 'GET', path: '/tickets', headers: {} });
+  const botRow = (listed.tickets || []).find((t) => t.id === created.ticketId);
+  if (!botRow || (botRow.childIds || []).includes(child.ticketId)) throw new Error('bot list returned a personal child id');
+  const got = await botApi.route(db, auth, { method: 'GET', path: `/tickets/${created.ticketId}`, headers: {} });
+  if ((got.ticket.childIds || []).includes(child.ticketId)) throw new Error('bot get returned a personal child id');
+});
+
 await step('owner dashboard counts stay off personal tickets the caller cannot see', async () => {
   await dispatch(db, owner, { action: 'createPersonal', workspaceId, fields: { title: 'Private', assignee: 'me' } });
   const dash = await dispatch(db, owner, { action: 'ownerDashboard', workspaceId });

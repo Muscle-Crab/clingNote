@@ -75,8 +75,16 @@ async function board(db, { workspaceId, uid }) {
     db.collection(P.pools(workspaceId)).get(),
   ]);
   if (!ws.exists) throw err(404, 'NOT_FOUND', 'Workspace not found');
+  const ticketByIdAll = Object.fromEntries(tickets.docs.map((d) => [d.id, d.data()]));
   const ticketRows = tickets.docs.map((d) => ({ id: d.id, ...d.data() }))
-    .filter((t) => !(t.labels || []).includes('personal') && canAccessTicket({ type: 'human', id: uid }, t));
+    .filter((t) => !(t.labels || []).includes('personal') && canAccessTicket({ type: 'human', id: uid }, t))
+    .map((t) => ({
+      ...t,
+      childIds: (t.childIds || []).filter((childId) => {
+        const child = ticketByIdAll[childId];
+        return child && !(child.labels || []).includes('personal') && canAccessTicket({ type: 'human', id: uid }, child);
+      }),
+    }));
   const ticketById = Object.fromEntries(tickets.docs.map((d) => [d.id, d.data()]));
   const botRows = [];
   for (const d of bots.docs) {
@@ -126,6 +134,7 @@ async function createTicket(db, { workspaceId, uid, name, fields, nowMs = Date.n
     fields: {
       ...fields, title, reporterId: uid, labels,
       status: fields.status === 'backlog' ? 'backlog' : (fields.status || 'ready'),
+      childIds: [],
       acceptanceCriteria: Array.isArray(fields.acceptanceCriteria) ? fields.acceptanceCriteria.map((x) => clip(x, 200)).filter(Boolean).slice(0, 20) : [],
     },
   });
@@ -179,7 +188,18 @@ async function updateTicket(db, { workspaceId, uid, name, ticketId, patch, nowMs
   }
   if (next.title) next.title = clip(next.title, 140);
   if (patch.requirementsBump) next.requirementsVersion = (snap.data().requirementsVersion || 1) + 1;
+  if (Object.prototype.hasOwnProperty.call(patch, 'childIds') && !(snap.data().labels || []).includes('personal')) {
+    const kept = [];
+    for (const childId of next.childIds || []) {
+      const child = await db.doc(P.ticket(workspaceId, childId)).get();
+      if (child.exists && !(child.data().labels || []).includes('personal')) kept.push(childId);
+    }
+    next.childIds = kept;
+  }
   await ref.set(next, { merge: true });
+  if (Object.prototype.hasOwnProperty.call(patch, 'labels') && (next.labels || []).includes('personal') && snap.data().parentId) {
+    await jira.unlinkChildFromParent(db, workspaceId, snap.data().parentId, ticketId);
+  }
   await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: 'ticket.update', ticketId, nowMs });
   return { ok: true };
 }
@@ -390,6 +410,7 @@ async function taskLockStatus(db, ctx) { return taskLock.taskLockStatus(db, ctx)
 async function setTaskLock(db, ctx) { return taskLock.setTaskLock(db, ctx); }
 async function completePersonal(db, ctx) { return taskLock.completePersonal(db, ctx); }
 async function emergencyUnlock(db, ctx) { return taskLock.emergencyUnlock(db, ctx); }
+async function noteLockAppsChanged(db, ctx) { return taskLock.noteLockAppsChanged(db, ctx); }
 async function setMemberRole(db, ctx) { return jira.setMemberRole(db, ctx); }
 async function reassignLive(db, ctx) { return jira.reassignLive(db, ctx); }
 async function rankTicket(db, ctx) { return jira.rankTicket(db, ctx); }
@@ -400,7 +421,7 @@ const ACTIONS = {
   assignTicket, approveTicket, requestChanges, registerBot, issueKey, revokeKeys,
   setBotPaused, stopBot, ticketDetail, linkPr, approvePrMerge, saveGithubToken,
   postMessage, listMessages, listPersonal, createPersonal, importPersonal, acceptPersonalImport,
-  taskLockStatus, setTaskLock, completePersonal, emergencyUnlock,
+  taskLockStatus, setTaskLock, completePersonal, emergencyUnlock, noteLockAppsChanged,
   setMemberRole, reassignLive, rankTicket, ownerDashboard,
 };
 

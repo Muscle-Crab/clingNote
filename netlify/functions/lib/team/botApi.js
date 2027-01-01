@@ -90,12 +90,26 @@ async function loadBotTicket(db, workspaceId, ticketId, botId) {
   return loadAccessibleTicket(db, workspaceId, ticketId, { type: 'bot', id: botId });
 }
 
+async function visibleBotChildIds(db, workspaceId, botId, childIds) {
+  const visible = [];
+  for (const childId of childIds || []) {
+    const child = await db.doc(P.ticket(workspaceId, childId)).get();
+    if (child.exists && botCanSeeTicket(child.data(), botId)) visible.push(childId);
+  }
+  return visible;
+}
+
 async function listTickets(db, auth, query = {}) {
   requireScope(auth.scopes, 'tickets:read');
   const snap = await db.collection(P.tickets(auth.workspaceId)).get();
+  const byId = Object.fromEntries(snap.docs.map((d) => [d.id, d.data()]));
   let rows = snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((t) => botCanSeeTicket(t, auth.botId));
   if (query.status) rows = rows.filter((t) => t.status === query.status);
   if (query.important === '1' || query.important === true) rows = rows.filter((t) => t.important);
+  rows = rows.map((t) => ({
+    ...t,
+    childIds: (t.childIds || []).filter((childId) => byId[childId] && botCanSeeTicket(byId[childId], auth.botId)),
+  }));
   return { tickets: rows };
 }
 
@@ -103,7 +117,8 @@ async function getTicket(db, auth, ticketId) {
   requireScope(auth.scopes, 'tickets:read');
   const snap = await loadBotTicket(db, auth.workspaceId, ticketId, auth.botId);
   const handoffs = await db.collection(P.handoffs(auth.workspaceId, ticketId)).get();
-  return { ticket: { id: snap.id, ...snap.data() }, handoffs: handoffs.docs.map((d) => ({ id: d.id, ...d.data() })) };
+  const childIds = await visibleBotChildIds(db, auth.workspaceId, auth.botId, snap.data().childIds);
+  return { ticket: { id: snap.id, ...snap.data(), childIds }, handoffs: handoffs.docs.map((d) => ({ id: d.id, ...d.data() })) };
 }
 
 async function claimNext(db, auth, { idempotencyKey, nowMs }) {

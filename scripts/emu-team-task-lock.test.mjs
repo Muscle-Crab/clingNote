@@ -59,6 +59,39 @@ await step('emergency unlock waits, then lifts the lock', async () => {
   if (opened.locked) throw new Error('emergency unlock did not lift');
 });
 
+await step('a stale emergency start expires and settings changes clear it', async () => {
+  const { emergencyUnlock, EMERGENCY_START_TTL_MS } = require('../netlify/functions/lib/team/taskLock.js');
+  await db.doc(`botTaskLocks/${owner.uid}`).set({ uid: owner.uid, emergencyUntil: null, emergencyRequestedAt: null }, { merge: true });
+  await dispatch(db, owner, { action: 'setTaskLock', workspaceId, enabled: false, morningTime: '07:00' });
+  const started = Date.now() - 24 * 3600 * 1000;
+  try {
+    await emergencyUnlock(db, { workspaceId, uid: owner.uid, nowMs: started });
+    throw new Error('disabled lock still recorded a wait');
+  } catch (e) {
+    if (e.code !== 'WAIT_REQUIRED') throw e;
+  }
+  await dispatch(db, owner, { action: 'setTaskLock', workspaceId, enabled: true, morningTime: '07:00' });
+  await dispatch(db, owner, { action: 'createPersonal', workspaceId, fields: { title: 'Stale unlock', assignee: 'me', mustDo: true } });
+  const later = started + 24 * 3600 * 1000;
+  try {
+    await emergencyUnlock(db, { workspaceId, uid: owner.uid, nowMs: later });
+    throw new Error('stale emergency start unlocked immediately');
+  } catch (e) {
+    if (e.code !== 'WAIT_REQUIRED') throw e;
+  }
+  const state = (await db.doc(`botTaskLocks/${owner.uid}`).get()).data() || {};
+  if (state.emergencyUntil && state.emergencyUntil > later) throw new Error('stale start lifted the lock');
+  try {
+    await emergencyUnlock(db, { workspaceId, uid: owner.uid, nowMs: later + EMERGENCY_START_TTL_MS + 1000 });
+    throw new Error('expired pending start was reused');
+  } catch (e) {
+    if (e.code !== 'WAIT_REQUIRED') throw e;
+  }
+  await dispatch(db, owner, { action: 'noteLockAppsChanged', workspaceId });
+  const cleared = (await db.doc(`botTaskLocks/${owner.uid}`).get()).data() || {};
+  if (cleared.emergencyRequestedAt) throw new Error('app selection did not clear the pending emergency start');
+});
+
 await step('a viewer cannot complete an assigned personal ticket', async () => {
   const model = require('../netlify/functions/lib/team/model.js');
   await model.addHumanMember(db, { workspaceId, uid: 'ZZLOCKViewer', displayName: 'Viewer', role: 'viewer' });

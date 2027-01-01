@@ -278,6 +278,25 @@ await step('token verify uses hash only and rejects expired keys', async () => {
   await expectCode(() => tokens.verifyApiKey(db, issued.token, { nowMs: now, touch: false }), 'TOKEN_EXPIRED');
 });
 
+await step('direct ticket reads do not expose personal child ids on a public parent', async () => {
+  const jira = require('../netlify/functions/lib/team/jira.js');
+  await db.doc(`botWorkspaces/${WS}/tickets/parent-public`).set({
+    title: 'Public parent', labels: [], reporterId: OWNER, status: 'ready', childIds: ['child-soon-personal'],
+  });
+  await db.doc(`botWorkspaces/${WS}/tickets/child-soon-personal`).set({
+    title: 'Child', labels: [], reporterId: OWNER, status: 'ready', parentId: 'parent-public',
+  });
+  await db.doc(`botWorkspaces/${WS}/tickets/child-soon-personal`).set({
+    labels: ['personal'], assigneeHumanUid: OWNER,
+  }, { merge: true });
+  await jira.unlinkChildFromParent(db, WS, 'parent-public', 'child-soon-personal');
+  const parent = await assertSucceeds(getDoc(doc(memberDb, 'botWorkspaces', WS, 'tickets', 'parent-public')));
+  if ((parent.data().childIds || []).includes('child-soon-personal')) {
+    throw new Error('direct parent read still listed a personal child id');
+  }
+  await assertFails(getDoc(doc(memberDb, 'botWorkspaces', WS, 'tickets', 'child-soon-personal')));
+});
+
 await env.cleanup();
 for (const r of results) console.log(r.join(' | '));
 const failed = results.filter((r) => r[0] === 'FAIL');

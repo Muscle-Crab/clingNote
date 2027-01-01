@@ -49,7 +49,17 @@ async function linkChild(db, workspaceId, parentId, childId, caller) {
   const parent = await db.doc(P.ticket(workspaceId, parentId)).get();
   if (!parent.exists) throw err(404, 'NOT_FOUND', 'Parent ticket not found');
   if (!canAccessTicket(caller, parent.data())) throw err(404, 'NOT_FOUND', 'Ticket not found');
+  const child = await db.doc(P.ticket(workspaceId, childId)).get();
+  if (child.exists && (child.data().labels || []).includes('personal') && !(parent.data().labels || []).includes('personal')) return;
   const childIds = [...new Set([...(parent.data().childIds || []), childId])];
+  await parent.ref.set({ childIds, updatedAt: new Date() }, { merge: true });
+}
+
+async function unlinkChildFromParent(db, workspaceId, parentId, childId) {
+  if (!parentId || !childId) return;
+  const parent = await db.doc(P.ticket(workspaceId, parentId)).get();
+  if (!parent.exists) return;
+  const childIds = (parent.data().childIds || []).filter((id) => id !== childId);
   await parent.ref.set({ childIds, updatedAt: new Date() }, { merge: true });
 }
 
@@ -100,5 +110,5 @@ async function automateHandoffReview(db, { workspaceId, ticketId, nowMs = Date.n
 }
 
 module.exports = {
-  setMemberRole, reassignLive, rankTicket, linkChild, ownerDashboard, handoffToBot, automateHandoffReview, HUMAN_ROLES,
+  setMemberRole, reassignLive, rankTicket, linkChild, unlinkChildFromParent, ownerDashboard, handoffToBot, automateHandoffReview, HUMAN_ROLES,
 };
