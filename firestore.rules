@@ -553,6 +553,15 @@ service cloud.firestore {
         || (exists(/databases/$(database)/documents/botWorkspaces/$(workspaceId)/channels/$(channelId))
           && request.auth.uid in get(/databases/$(database)/documents/botWorkspaces/$(workspaceId)/channels/$(channelId)).data.get('participants', []));
     }
+    function teamTicketDataReadable(data) {
+      return !('personal' in data.get('labels', []))
+        || data.get('reporterId', '') == request.auth.uid
+        || data.get('assigneeHumanUid', '') == request.auth.uid;
+    }
+    function teamTicketReadable(workspaceId, ticketId) {
+      let path = /databases/$(database)/documents/botWorkspaces/$(workspaceId)/tickets/$(ticketId);
+      return teamHumanMember(workspaceId) && exists(path) && teamTicketDataReadable(get(path).data);
+    }
 
     match /botWorkspaces/{workspaceId} {
       allow read: if teamHumanMember(workspaceId);
@@ -567,10 +576,10 @@ service cloud.firestore {
         allow write: if false;
       }
       match /tickets/{ticketId} {
-        allow read: if teamHumanMember(workspaceId);
+        allow read: if teamHumanMember(workspaceId) && teamTicketDataReadable(resource.data);
         allow write: if false;
         match /handoffs/{handoffId} {
-          allow read: if teamHumanMember(workspaceId);
+          allow read: if teamTicketReadable(workspaceId, ticketId);
           allow write: if false;
         }
       }
@@ -595,7 +604,7 @@ service cloud.firestore {
         allow write: if false;
       }
       match /imports/{importId} {
-        allow read: if teamHumanMember(workspaceId);
+        allow read: if teamHumanMember(workspaceId) && resource.data.uid == request.auth.uid;
         allow write: if false;
       }
       match /channels/{channelId} {
