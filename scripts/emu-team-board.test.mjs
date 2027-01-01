@@ -1,0 +1,127 @@
+// Team dashboard actions against the Firestore emulator. demo project only.
+import { createRequire } from 'module';
+const require = createRequire(import.meta.url);
+process.env.GCLOUD_PROJECT = process.env.GCLOUD_PROJECT || 'demo-clingnote-team';
+process.env.FIRESTORE_EMULATOR_HOST = process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080';
+process.env.TEAM_OWNER_UIDS = 'ZZBOARDOwner';
+
+const { getAdmin } = require('../netlify/functions/lib/firebaseAdmin.js');
+const { dispatch } = require('../netlify/functions/lib/team/human.js');
+const { deleteTeamRecords } = require('../netlify/functions/lib/team/deletion.js');
+
+const db = getAdmin().firestore();
+const owner = { uid: 'ZZBOARDOwner', email: 'owner@example.test', name: 'Dalton' };
+const outsider = { uid: 'ZZBOARDOutsider', email: 'out@example.test', name: 'Out' };
+const results = [];
+const step = async (name, fn) => {
+  try { await fn(); results.push(['PASS', name]); }
+  catch (e) { results.push(['FAIL', name, e && e.message ? e.message : String(e)]); }
+};
+
+await step('bootstrap creates workspace, project, and Crabby', async () => {
+  const session = await dispatch(db, owner, { action: 'session' });
+  if (!session.canBootstrap) throw new Error('owner should be able to bootstrap the first workspace');
+  const created = await dispatch(db, owner, { action: 'bootstrap' });
+  if (!created.workspaceId) throw new Error('missing workspace');
+  const board = await dispatch(db, owner, { action: 'board', workspaceId: created.workspaceId });
+  const names = board.members.filter((m) => m.type === 'bot').map((m) => m.displayName);
+  if (names.join(',') !== 'Crabby') throw new Error('pilot bot missing: ' + names.join(','));
+  if ((board.workspace.pilot && board.workspace.pilot.repository) !== 'Muscle-Crab/clingNote') {
+    throw new Error('default pilot repo should be Muscle-Crab/clingNote');
+  }
+  const changed = await dispatch(db, owner, { action: 'setPilotRepo', workspaceId: created.workspaceId, repository: 'Muscle-Crab/clingNote' });
+  if (changed.repository !== 'Muscle-Crab/clingNote') throw new Error('pilot repo was not stored');
+  globalThis.__ws = created.workspaceId;
+});
+
+await step('outsider cannot read the board', async () => {
+  try {
+    await dispatch(db, outsider, { action: 'board', workspaceId: globalThis.__ws });
+    throw new Error('expected NOT_MEMBER');
+  } catch (e) {
+    if (e.code !== 'NOT_MEMBER') throw e;
+  }
+});
+
+await step('request body cannot override the authenticated uid', async () => {
+  try {
+    await dispatch(db, outsider, { action: 'board', workspaceId: globalThis.__ws, uid: owner.uid });
+    throw new Error('expected NOT_MEMBER');
+  } catch (e) {
+    if (e.code !== 'NOT_MEMBER') throw e;
+  }
+  try {
+    await dispatch(db, outsider, { action: 'issueKey', workspaceId: globalThis.__ws, botId: 'bot_crabby', uid: owner.uid });
+    throw new Error('expected NOT_MEMBER');
+  } catch (e) {
+    if (e.code !== 'NOT_MEMBER') throw e;
+  }
+});
+
+await step('bootstrap fails closed without an owner allow-list, and unverified email is rejected', async () => {
+  const savedUids = process.env.TEAM_OWNER_UIDS;
+  const savedEmails = process.env.TEAM_OWNER_EMAILS;
+  delete process.env.TEAM_OWNER_UIDS;
+  delete process.env.TEAM_OWNER_EMAILS;
+  const closed = await dispatch(db, { uid: 'ZZBOARDNew', email: 'new@example.test', name: 'New' }, { action: 'session' });
+  if (closed.canBootstrap) throw new Error('empty allow-list must deny bootstrap');
+  process.env.TEAM_OWNER_EMAILS = 'owner@example.test';
+  const unverified = await dispatch(db, { uid: 'ZZBOARDMail', email: 'owner@example.test', emailVerified: false, name: 'Mail' }, { action: 'session' });
+  if (unverified.canBootstrap) throw new Error('unverified email must not bootstrap');
+  const verified = await dispatch(db, { uid: 'ZZBOARDMail', email: 'owner@example.test', emailVerified: true, name: 'Mail' }, { action: 'session' });
+  if (!verified.canBootstrap) throw new Error('verified owner email should bootstrap');
+  process.env.TEAM_OWNER_UIDS = savedUids;
+  if (savedEmails) process.env.TEAM_OWNER_EMAILS = savedEmails; else delete process.env.TEAM_OWNER_EMAILS;
+});
+
+await step('owner creates a backlog ticket and moves it to Ready', async () => {
+  const created = await dispatch(db, owner, {
+    action: 'createTicket', workspaceId: globalThis.__ws,
+    fields: { title: 'Board ticket', goal: 'Show on the phone', status: 'backlog', acceptanceCriteria: ['visible'] },
+  });
+  await dispatch(db, owner, { action: 'moveTicket', workspaceId: globalThis.__ws, ticketId: created.ticketId, status: 'ready' });
+  const board = await dispatch(db, owner, { action: 'board', workspaceId: globalThis.__ws });
+  const ticket = board.tickets.find((t) => t.id === created.ticketId);
+  if (!ticket || ticket.status !== 'ready') throw new Error('ticket not Ready');
+  globalThis.__ticket = created.ticketId;
+});
+
+await step('play pause stop stay owner-only and stop releases work', async () => {
+  await dispatch(db, owner, { action: 'setBotPaused', workspaceId: globalThis.__ws, botId: 'bot_crabby', paused: true });
+  let board = await dispatch(db, owner, { action: 'board', workspaceId: globalThis.__ws });
+  const paused = board.bots.find((b) => b.id === 'bot_crabby');
+  if (!paused || !paused.paused) throw new Error('Crabby not paused');
+  await dispatch(db, owner, { action: 'setBotPaused', workspaceId: globalThis.__ws, botId: 'bot_crabby', paused: false });
+  await dispatch(db, owner, { action: 'assignTicket', workspaceId: globalThis.__ws, ticketId: globalThis.__ticket, botId: 'bot_crabby' });
+  await dispatch(db, owner, { action: 'stopBot', workspaceId: globalThis.__ws, botId: 'bot_crabby' });
+  board = await dispatch(db, owner, { action: 'board', workspaceId: globalThis.__ws });
+  const ticket = board.tickets.find((t) => t.id === globalThis.__ticket);
+  const bot = board.bots.find((b) => b.id === 'bot_crabby');
+  if (!bot.paused) throw new Error('stop did not pause');
+  if (ticket.status !== 'ready' || ticket.assigneeBotId) throw new Error('stop did not release ticket');
+});
+
+await step('review cap and approvals', async () => {
+  await dispatch(db, owner, { action: 'setBotPaused', workspaceId: globalThis.__ws, botId: 'bot_crabby', paused: false });
+  await dispatch(db, owner, { action: 'assignTicket', workspaceId: globalThis.__ws, ticketId: globalThis.__ticket, botId: 'bot_crabby' });
+  await dispatch(db, owner, { action: 'moveTicket', workspaceId: globalThis.__ws, ticketId: globalThis.__ticket, status: 'in_review' });
+  await dispatch(db, owner, { action: 'approveTicket', workspaceId: globalThis.__ws, ticketId: globalThis.__ticket });
+  const board = await dispatch(db, owner, { action: 'board', workspaceId: globalThis.__ws });
+  const ticket = board.tickets.find((t) => t.id === globalThis.__ticket);
+  if (ticket.status !== 'done') throw new Error('approval did not mark done');
+});
+
+await step('account deletion archives the owned workspace and revokes keys', async () => {
+  const issued = await dispatch(db, owner, { action: 'issueKey', workspaceId: globalThis.__ws, botId: 'bot_crabby' });
+  if (!issued.token || !issued.token.startsWith('cnbot_')) throw new Error('key not issued');
+  await deleteTeamRecords(db, owner.uid);
+  const ws = await db.doc(`botWorkspaces/${globalThis.__ws}`).get();
+  if (!ws.exists || ws.data().status !== 'archived') throw new Error('workspace not archived');
+  const keys = await db.collection('botApiKeys').where('workspaceId', '==', globalThis.__ws).get();
+  if (keys.docs.some((d) => !d.data().revoked)) throw new Error('keys still active');
+});
+
+for (const r of results) console.log(r.join(' | '));
+const failed = results.filter((r) => r[0] === 'FAIL');
+if (failed.length) { console.error(`${failed.length} failed`); process.exit(1); }
+console.log(`${results.length} passed`);

@@ -1,6 +1,6 @@
 // Server-side writers for Team workspace bootstrap. Admin SDK only.
 const P = require('./paths');
-const { DEFAULTS } = require('./defaults');
+const { DEFAULTS, PILOT, pilotRepository } = require('./defaults');
 
 const err = (status, code, message) => Object.assign(new Error(message), { status, code });
 const nowDate = (nowMs) => new Date(nowMs);
@@ -15,7 +15,7 @@ async function createWorkspace(db, { workspaceId, name, ownerUid, ownerName, now
     name: name || 'Team', ownerUid, status: 'active', settings,
     reviewCount: 0, reviewWipLimit: settings.reviewWipLimit,
     notificationSettings: settings.notifications,
-    pilot: { bots: ['General', 'Helper'], repository },
+    pilot: { bots: [...PILOT.bots], repository: pilotRepository(repository) },
     createdAt: now, updatedAt: now, version: 1,
   };
   const batch = db.batch();
@@ -110,10 +110,14 @@ async function createTicket(db, { workspaceId, ticketId, projectId, fields, nowM
     proofRequired: fields.proofRequired || '', priority: fields.priority || 'normal',
     labels: fields.labels || [], reporterId: fields.reporterId, assigneeBotId: fields.assigneeBotId || null,
     preferredBotId: fields.preferredBotId || null, parentId: fields.parentId || null,
-    blockedByIds: fields.blockedByIds || [], status: fields.status || 'ready',
+    blockedByIds: fields.blockedByIds || [], childIds: fields.childIds || [],
+    status: fields.status || 'ready',
     blocked: !!fields.blocked, blockedReason: fields.blockedReason || null,
     changesRequested: !!fields.changesRequested, interrupted: false, waitingForReviewSlot: false,
     reviewRound: 0, currentPrId: null, requirementsVersion: 1, attempt: null, failureCount: 0,
+    important: !!fields.important, rank: Number.isFinite(fields.rank) ? fields.rank : counter,
+    dueDate: fields.dueDate || null, assigneeHumanUid: fields.assigneeHumanUid || null,
+    mergeApprovedBy: null, mergeApprovedAt: null, stuck: false, stuckReason: null,
     createdAt: now, updatedAt: now, version: 1,
   };
   const batch = db.batch();

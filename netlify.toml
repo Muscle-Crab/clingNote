@@ -72,3 +72,8 @@ external_node_modules = ["firebase-admin", "@opentelemetry/api"]
 
 [functions."widget-complete"]
 external_node_modules = ["firebase-admin"]
+
+# Hidden Team dashboard (human Firebase auth). Writes stay on the Admin SDK.
+[functions."team"]
+included_files = ["netlify/functions/lib/**"]
+external_node_modules = ["firebase-admin", "@opentelemetry/api"]
