@@ -549,9 +549,28 @@ service cloud.firestore {
         && get(path).data.get('status', '') == 'active';
     }
     function teamChannelReadable(workspaceId, channelId) {
-      return !channelId.matches('dm_.*')
+      let dmOk = !channelId.matches('dm_.*')
         || (exists(/databases/$(database)/documents/botWorkspaces/$(workspaceId)/channels/$(channelId))
           && request.auth.uid in get(/databases/$(database)/documents/botWorkspaces/$(workspaceId)/channels/$(channelId)).data.get('participants', []));
+      let ticketOk = !channelId.matches('ticket_.*')
+        || (exists(/databases/$(database)/documents/botWorkspaces/$(workspaceId)/channels/$(channelId))
+          && teamTicketReadable(workspaceId, get(/databases/$(database)/documents/botWorkspaces/$(workspaceId)/channels/$(channelId)).data.get('ticketId', '')));
+      return dmOk && ticketOk;
+    }
+    function teamPrReadable(workspaceId) {
+      return !('ticketId' in resource.data)
+        || resource.data.ticketId == null
+        || teamTicketReadable(workspaceId, resource.data.ticketId);
+    }
+    function teamLeaseReadable(workspaceId) {
+      return !('ticketId' in resource.data)
+        || resource.data.ticketId == null
+        || teamTicketReadable(workspaceId, resource.data.ticketId);
+    }
+    function teamAuditReadable(workspaceId) {
+      return !('ticketId' in resource.data)
+        || resource.data.ticketId == null
+        || teamTicketReadable(workspaceId, resource.data.ticketId);
     }
     function teamTicketDataReadable(data) {
       return !('personal' in data.get('labels', []))
@@ -592,15 +611,15 @@ service cloud.firestore {
         allow write: if false;
       }
       match /leases/{leaseId} {
-        allow read: if teamHumanMember(workspaceId);
+        allow read: if teamHumanMember(workspaceId) && teamLeaseReadable(workspaceId);
         allow write: if false;
       }
       match /audit/{eventId} {
-        allow read: if teamHumanMember(workspaceId);
+        allow read: if teamHumanMember(workspaceId) && teamAuditReadable(workspaceId);
         allow write: if false;
       }
       match /prs/{prId} {
-        allow read: if teamHumanMember(workspaceId);
+        allow read: if teamHumanMember(workspaceId) && teamPrReadable(workspaceId);
         allow write: if false;
       }
       match /imports/{importId} {

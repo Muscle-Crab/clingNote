@@ -1,8 +1,7 @@
 // Team messaging: #general, per-ticket channels, DMs, @mentions, attachment refs.
 const P = require('./paths');
 const { writeAudit } = require('./audit');
-const { loadHuman, requireWrite } = require('./access');
-const personal = require('./personal');
+const { loadHuman, requireWrite, loadAccessibleTicket } = require('./access');
 
 const err = (status, code, message) => Object.assign(new Error(message), { status, code });
 const clip = (s, n) => String(s || '').trim().slice(0, n);
@@ -50,6 +49,7 @@ async function ensureChannel(db, workspaceId, channelId, meta, nowMs) {
 
 async function postMessage(db, { workspaceId, channelId, author, text, attachments = [], ticketId = null, nowMs = Date.now() }) {
   await assertChannelAccess(db, workspaceId, channelId, author.id);
+  await assertTicketChannelAccess(db, workspaceId, channelId, ticketId, author);
   const body = clip(text, 4000);
   if (!body && !(attachments && attachments.length)) throw err(400, 'BAD_REQUEST', 'Message text or attachment required');
   const membersSnap = await db.collection(P.members(workspaceId)).get();
@@ -80,18 +80,20 @@ async function listMessages(db, { workspaceId, channelId, limit = 50 }) {
     .slice(-limit);
 }
 
+function ticketIdFromChannel(channelId) {
+  const id = String(channelId || '');
+  return id.startsWith('ticket_') ? id.slice(7) : null;
+}
+
 async function assertTicketChannelAccess(db, workspaceId, channelId, ticketId, actor) {
-  const id = ticketId || (String(channelId || '').startsWith('ticket_') ? String(channelId).slice(7) : null);
-  if (!id) return;
-  const snap = await db.doc(P.ticket(workspaceId, id)).get();
-  if (!snap.exists) throw err(404, 'NOT_FOUND', 'Ticket not found');
-  if (actor.type === 'bot') {
-    if (personal.isPersonal(snap.data()) && snap.data().assigneeBotId !== actor.id) {
-      throw err(404, 'NOT_FOUND', 'Ticket not found');
-    }
-    return;
+  const fromChannel = ticketIdFromChannel(channelId);
+  if (fromChannel && ticketId && fromChannel !== ticketId) {
+    throw err(400, 'CHANNEL_MISMATCH', 'channelId and ticketId must refer to the same ticket');
   }
-  personal.assertHumanTicketAccess(snap.data(), actor.id);
+  const ids = [...new Set([fromChannel, ticketId].filter(Boolean))];
+  for (const id of ids) {
+    await loadAccessibleTicket(db, workspaceId, id, { type: actor.type, id: actor.id });
+  }
 }
 
 async function humanPost(db, { workspaceId, uid, name, channelId, text, attachments, ticketId, toId, nowMs = Date.now() }) {
@@ -101,7 +103,6 @@ async function humanPost(db, { workspaceId, uid, name, channelId, text, attachme
   if (toId) id = dmId(uid, toId);
   if (ticketId && !channelId) id = ticketChannel(ticketId);
   await assertChannelAccess(db, workspaceId, id, uid);
-  await assertTicketChannelAccess(db, workspaceId, id, ticketId, { type: 'human', id: uid });
   return postMessage(db, {
     workspaceId, channelId: id, ticketId, text, attachments, nowMs,
     author: { id: uid, type: 'human', name: name || member.displayName },
@@ -118,4 +119,4 @@ async function humanList(db, { workspaceId, uid, channelId, ticketId, toId }) {
   return { channelId: id, messages: await listMessages(db, { workspaceId, channelId: id }) };
 }
 
-module.exports = { dmId, ticketChannel, parseMentions, postMessage, listMessages, humanPost, humanList, ensureChannel, assertChannelAccess, assertTicketChannelAccess, dmParticipants };
+module.exports = { dmId, ticketChannel, ticketIdFromChannel, parseMentions, postMessage, listMessages, humanPost, humanList, ensureChannel, assertChannelAccess, assertTicketChannelAccess, dmParticipants };

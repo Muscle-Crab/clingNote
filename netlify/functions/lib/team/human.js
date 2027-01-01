@@ -5,7 +5,7 @@ const model = require('./model');
 const claims = require('./claims');
 const tokens = require('./tokens');
 const { writeAudit } = require('./audit');
-const { loadHuman, listUserWorkspaces, requireWrite, requireAdmin } = require('./access');
+const { loadHuman, listUserWorkspaces, requireWrite, requireAdmin, canAccessTicket, loadAccessibleTicket } = require('./access');
 const { BOARD, assertMove } = require('./workflow');
 const { DEFAULTS, PILOT, pilotRepository } = require('./defaults');
 const github = require('./github');
@@ -74,7 +74,7 @@ async function board(db, { workspaceId, uid }) {
   ]);
   if (!ws.exists) throw err(404, 'NOT_FOUND', 'Workspace not found');
   const ticketRows = tickets.docs.map((d) => ({ id: d.id, ...d.data() }))
-    .filter((t) => !(t.labels || []).includes('personal'));
+    .filter((t) => !(t.labels || []).includes('personal') && canAccessTicket({ type: 'human', id: uid }, t));
   return {
     workspace: { id: ws.id, ...ws.data() },
     me: member,
@@ -106,10 +106,7 @@ async function createTicket(db, { workspaceId, uid, name, fields, nowMs = Date.n
 }
 
 async function loadHumanTicket(db, workspaceId, ticketId, uid) {
-  const snap = await db.doc(P.ticket(workspaceId, ticketId)).get();
-  if (!snap.exists) throw err(404, 'NOT_FOUND', 'Ticket not found');
-  personal.assertHumanTicketAccess(snap.data(), uid);
-  return snap;
+  return loadAccessibleTicket(db, workspaceId, ticketId, { type: 'human', id: uid });
 }
 
 async function updateTicket(db, { workspaceId, uid, name, ticketId, patch, nowMs = Date.now() }) {
@@ -139,7 +136,7 @@ async function moveTicket(db, { workspaceId, uid, name, ticketId, status, nowMs 
     const [wsSnap, ticketSnap] = await Promise.all([tx.get(wsRef), tx.get(ticketRef)]);
     if (!ticketSnap.exists) throw err(404, 'NOT_FOUND', 'Ticket not found');
     const ticket = ticketSnap.data();
-    personal.assertHumanTicketAccess(ticket, uid);
+    if (!canAccessTicket({ type: 'human', id: uid }, ticket)) throw err(404, 'NOT_FOUND', 'Ticket not found');
     const from = ticket.status;
     assertMove(from, status);
     if (status === 'in_progress') throw err(409, 'CLAIM_REQUIRED', 'In progress starts when a bot claims the ticket');
@@ -275,6 +272,9 @@ async function ticketDetail(db, { workspaceId, uid, ticketId }) {
   const handoffs = await db.collection(P.handoffs(workspaceId, ticketId)).get();
   const prId = snap.data().currentPrId;
   const prSnap = prId ? await db.doc(P.pr(workspaceId, prId)).get() : null;
+  if (prSnap && prSnap.exists && prSnap.data().ticketId && prSnap.data().ticketId !== ticketId) {
+    throw err(404, 'NOT_FOUND', 'Ticket not found');
+  }
   return {
     ticket: { id: snap.id, ...snap.data() },
     handoffs: handoffs.docs.map((d) => ({ id: d.id, ...d.data() })),
@@ -290,7 +290,8 @@ async function linkPr(db, { workspaceId, uid, name, ticketId, pr, nowMs = Date.n
 }
 
 async function approvePrMerge(db, { workspaceId, uid, name, prId, nowMs = Date.now() }) {
-  await loadHuman(db, workspaceId, uid);
+  const member = await loadHuman(db, workspaceId, uid);
+  requireAdmin(member);
   const snap = await db.doc(P.pr(workspaceId, prId)).get();
   if (!snap.exists) throw err(404, 'NOT_FOUND', 'PR link not found');
   if (snap.data().ticketId) await loadHumanTicket(db, workspaceId, snap.data().ticketId, uid);
