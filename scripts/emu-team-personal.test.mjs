@@ -7,6 +7,8 @@ process.env.TEAM_OWNER_UIDS = 'ZZPEROwner';
 
 const { getAdmin } = require('../netlify/functions/lib/firebaseAdmin.js');
 const { dispatch } = require('../netlify/functions/lib/team/human.js');
+const model = require('../netlify/functions/lib/team/model.js');
+const botApi = require('../netlify/functions/lib/team/botApi.js');
 
 const db = getAdmin().firestore();
 const owner = { uid: 'ZZPEROwner', email: 'owner@example.test', name: 'Dalton' };
@@ -36,6 +38,46 @@ await step('imported notes are reviewed, then accepted into backlog with no date
   const list = await dispatch(db, owner, { action: 'listPersonal', workspaceId, today: '2027-01-01' });
   if (list.today.length || list.upcoming.length) throw new Error('import auto-scheduled');
   if (list.backlog.length < 4) throw new Error('accepted items missing from backlog');
+});
+
+await step('personal lists and imports stay scoped to the caller', async () => {
+  await model.addHumanMember(db, { workspaceId, uid: 'ZZPEROther', displayName: 'Other', role: 'member' });
+  const other = { uid: 'ZZPEROther', email: 'other@example.test', name: 'Other' };
+  await dispatch(db, other, { action: 'createPersonal', workspaceId, fields: { title: 'Other errand', assignee: 'me' } });
+  const ownerList = await dispatch(db, owner, { action: 'listPersonal', workspaceId, today: '2027-01-01' });
+  if (ownerList.backlog.some((t) => t.title === 'Other errand')) throw new Error('owner saw another member personal item');
+  const otherList = await dispatch(db, other, { action: 'listPersonal', workspaceId, today: '2027-01-01' });
+  if (otherList.backlog.length !== 1 || otherList.backlog[0].title !== 'Other errand') throw new Error('member list was not scoped');
+  const draft = await dispatch(db, owner, { action: 'importPersonal', workspaceId, text: 'Owner only note' });
+  try {
+    await dispatch(db, other, { action: 'acceptPersonalImport', workspaceId, importId: draft.importId, accepted: draft.extracted });
+    throw new Error('expected FORBIDDEN');
+  } catch (e) {
+    if (e.code !== 'FORBIDDEN') throw e;
+  }
+  await db.doc(`botWorkspaces/${workspaceId}/members/ZZPEROther`).set({ role: 'viewer' }, { merge: true });
+  try {
+    await dispatch(db, other, { action: 'importPersonal', workspaceId, text: 'Viewer note' });
+    throw new Error('expected FORBIDDEN');
+  } catch (e) {
+    if (e.code !== 'FORBIDDEN') throw e;
+  }
+});
+
+await step('bots cannot read personal tickets unless assigned to them', async () => {
+  const issued = await dispatch(db, owner, { action: 'issueKey', workspaceId, botId: 'bot_crabby' });
+  const auth = await botApi.authenticate(db, issued.token);
+  const list = await dispatch(db, owner, { action: 'listPersonal', workspaceId, today: '2027-01-01' });
+  const mine = list.backlog.find((t) => t.title === 'Call pharmacy');
+  const assigned = list.backlog.find((t) => t.title === 'Draft notes');
+  try {
+    await botApi.route(db, auth, { method: 'GET', path: `/tickets/${mine.id}`, headers: {} });
+    throw new Error('expected NOT_FOUND');
+  } catch (e) {
+    if (e.code !== 'NOT_FOUND') throw e;
+  }
+  const seen = await botApi.route(db, auth, { method: 'GET', path: `/tickets/${assigned.id}`, headers: {} });
+  if (!seen.ticket || seen.ticket.title !== 'Draft notes') throw new Error('assigned personal ticket hidden');
 });
 
 for (const r of results) console.log(r.join(' | '));
