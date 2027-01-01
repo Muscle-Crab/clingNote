@@ -351,13 +351,14 @@ async function taskLockStatus(db, ctx) { return taskLock.taskLockStatus(db, ctx)
 async function setTaskLock(db, ctx) { return taskLock.setTaskLock(db, ctx); }
 async function completePersonal(db, ctx) { return taskLock.completePersonal(db, ctx); }
 async function emergencyUnlock(db, ctx) { return taskLock.emergencyUnlock(db, ctx); }
+async function noteLockAppsChanged(db, ctx) { return taskLock.noteLockAppsChanged(db, ctx); }
 
 const ACTIONS = {
   session, bootstrap, setPilotRepo, board, createTicket, updateTicket, moveTicket, setBlocked,
   assignTicket, approveTicket, requestChanges, registerBot, issueKey, revokeKeys,
   setBotPaused, stopBot, ticketDetail, linkPr, approvePrMerge, saveGithubToken,
   postMessage, listMessages, listPersonal, createPersonal, importPersonal, acceptPersonalImport,
-  taskLockStatus, setTaskLock, completePersonal, emergencyUnlock,
+  taskLockStatus, setTaskLock, completePersonal, emergencyUnlock, noteLockAppsChanged,
 };
 
 const IDENTITY_FIELDS = ['uid', 'email', 'name', 'emailVerified', 'email_verified', 'nowMs'];
