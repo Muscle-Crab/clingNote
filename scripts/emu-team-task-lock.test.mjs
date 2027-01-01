@@ -92,6 +92,39 @@ await step('a stale emergency start expires and settings changes clear it', asyn
   if (cleared.emergencyRequestedAt) throw new Error('app selection did not clear the pending emergency start');
 });
 
+await step('finishing every must-do clears a pending emergency start', async () => {
+  const { emergencyUnlock } = require('../netlify/functions/lib/team/taskLock.js');
+  await db.doc(`botTaskLocks/${owner.uid}`).set({ uid: owner.uid, emergencyUntil: null, emergencyRequestedAt: null }, { merge: true });
+  const open = await dispatch(db, owner, { action: 'createPersonal', workspaceId, fields: { title: 'Finish me', assignee: 'me', mustDo: true } });
+  const started = Date.now();
+  try {
+    await emergencyUnlock(db, { workspaceId, uid: owner.uid, nowMs: started });
+    throw new Error('emergency start was not recorded');
+  } catch (e) {
+    if (e.code !== 'WAIT_REQUIRED') throw e;
+  }
+  const pending = (await db.doc(`botTaskLocks/${owner.uid}`).get()).data() || {};
+  if (!pending.emergencyRequestedAt) throw new Error('pending emergency start missing');
+  const listed = await dispatch(db, owner, { action: 'listPersonal', workspaceId });
+  const openIds = [...(listed.today || []), ...(listed.upcoming || []), ...(listed.backlog || [])]
+    .filter((t) => (t.mustDo || t.important) && t.status !== 'done')
+    .map((t) => t.id);
+  for (const ticketId of new Set([open.ticketId, ...openIds])) {
+    await dispatch(db, owner, { action: 'completePersonal', workspaceId, ticketId });
+  }
+  const status = await dispatch(db, owner, { action: 'taskLockStatus', workspaceId });
+  if ((status.openMustDos || []).length) throw new Error('must-dos still open after complete');
+  const cleared = (await db.doc(`botTaskLocks/${owner.uid}`).get()).data() || {};
+  if (cleared.emergencyRequestedAt) throw new Error('finishing must-dos left the pending emergency start');
+  await dispatch(db, owner, { action: 'createPersonal', workspaceId, fields: { title: 'New must-do', assignee: 'me', mustDo: true } });
+  try {
+    await emergencyUnlock(db, { workspaceId, uid: owner.uid, nowMs: started + 30000 });
+    throw new Error('old emergency start unlocked the new must-do lock');
+  } catch (e) {
+    if (e.code !== 'WAIT_REQUIRED') throw e;
+  }
+});
+
 await step('a viewer cannot complete an assigned personal ticket', async () => {
   const model = require('../netlify/functions/lib/team/model.js');
   await model.addHumanMember(db, { workspaceId, uid: 'ZZLOCKViewer', displayName: 'Viewer', role: 'viewer' });

@@ -64,13 +64,15 @@ async function taskLockStatus(db, { workspaceId, uid, nowMs = Date.now() }) {
   const stateSnap = await db.doc(`botTaskLocks/${uid}`).get();
   const state = stateSnap.exists ? stateSnap.data() : {};
   const tickets = await loadOwnerTickets(db, workspaceId, uid);
+  const openMustDos = tickets.filter((t) => isMustDo(t, uid));
+  if (!openMustDos.length && state.emergencyRequestedAt) await clearEmergencyStart(db, uid, nowMs);
   const locked = shouldLock({ settings, tickets, uid, nowMs, emergencyUntil: state.emergencyUntil || 0 });
   return {
     enabled: !!settings.enabled,
     morningTime: settings.morningTime,
     emergencyWaitSec: settings.emergencyWaitSec,
     locked,
-    openMustDos: tickets.filter((t) => isMustDo(t, uid)).map((t) => t.id),
+    openMustDos: openMustDos.map((t) => t.id),
   };
 }
 
@@ -107,6 +109,7 @@ async function completePersonal(db, { workspaceId, uid, name, ticketId, nowMs = 
   await snap.ref.set({ status: 'done', updatedAt: new Date(nowMs), version: (ticket.version || 1) + 1 }, { merge: true });
   await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: 'personal.done', ticketId, nowMs });
   const status = await taskLockStatus(db, { workspaceId, uid, nowMs });
+  if (!(status.openMustDos || []).length) await clearEmergencyStart(db, uid, nowMs);
   if (!status.locked) {
     await db.doc(P.outbox(`${workspaceId}_${uid}_unlock_${nowMs}`)).set({
       eventId: `${workspaceId}_${uid}_unlock_${nowMs}`, workspaceId, channel: 'urgent', type: 'task.unlocked',
@@ -122,6 +125,8 @@ async function emergencyUnlock(db, { workspaceId, uid, nowMs = Date.now() }) {
   await loadHuman(db, workspaceId, uid);
   const ws = await db.doc(P.workspace(workspaceId)).get();
   const settings = lockSettings(ws.exists ? ws.data() : {});
+  const tickets = await loadOwnerTickets(db, workspaceId, uid);
+  if (!tickets.some((t) => isMustDo(t, uid))) await clearEmergencyStart(db, uid, nowMs);
   const ref = db.doc(`botTaskLocks/${uid}`);
   const stateSnap = await ref.get();
   const started = stateSnap.exists ? Number(stateSnap.data().emergencyRequestedAt) || 0 : 0;
