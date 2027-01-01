@@ -307,9 +307,7 @@ router.beforeEach(async (to, from, next) => {
   }
 
   if (requiresAuth && !currentUser) {
-    if (!(process.env.NODE_ENV === 'development' && (to.query.demo === '1' || to.path === '/__mock/team'))) {
-      return next({ path: '/login', query: { redirect: to.fullPath } });
-    }
+    return next({ path: '/login', query: { redirect: to.fullPath } });
   }
 
   next();
