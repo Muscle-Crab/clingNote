@@ -6,7 +6,7 @@ const INSTRUCTIONS = [
   'Create a ticket with create_ticket or claim one with claim_next or claim_ticket before doing any work.',
   'Keep one ticket at a time. Call get_current_ticket before claiming another.',
   'Post progress with update_ticket, and leave done/next/blockers notes with handoff.',
-  'When the work is ready, set status to in_review with update_ticket.',
+  'When the work is ready, call submit_for_review so a different bot can review.',
   'Respect the ticket outOfScope and stopIf fields. If you hit a stop condition, call flag_stuck instead of continuing.',
   'Heartbeat with heartbeat while you hold a lease.',
   'Connect to ClingNote at https://clingnote.netlify.app/mcp using your own name.',
