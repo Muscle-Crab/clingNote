@@ -13,10 +13,13 @@ function hourKey(nowMs) {
 async function hitLimit(db, { workspaceId, botId, kind, nowMs = Date.now() }) {
   const id = `${workspaceId}_${botId}_${kind}_${hourKey(nowMs)}`;
   const ref = db.doc(`botRateLimits/${id}`);
-  const snap = await ref.get();
-  const count = (snap.exists && snap.data().count) || 0;
-  if (count >= (LIMITS[kind] || 20)) throw err(429, 'RATE_LIMIT', `Hourly ${kind} limit reached`);
-  await ref.set({ workspaceId, botId, kind, count: count + 1, updatedAt: new Date(nowMs) }, { merge: true });
+  const limit = LIMITS[kind] || 20;
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const count = (snap.exists && snap.data().count) || 0;
+    if (count >= limit) throw err(429, 'RATE_LIMIT', `Hourly ${kind} limit reached`);
+    tx.set(ref, { workspaceId, botId, kind, count: count + 1, updatedAt: new Date(nowMs) }, { merge: true });
+  });
 }
 
 function poolUnavailable(pool, nowMs) {
