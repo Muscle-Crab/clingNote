@@ -44,6 +44,10 @@ await step('ticket channel and DM stay separate from #general', async () => {
   const general = await dispatch(db, owner, { action: 'listMessages', workspaceId, channelId: 'general' });
   if (ticketChat.messages.length !== 1 || dm.messages.length !== 1) throw new Error('channel isolation failed');
   if (general.messages.some((m) => m.text === 'Private ping')) throw new Error('DM leaked into general');
+  const audits = await db.collection(`botWorkspaces/${workspaceId}/audit`).get();
+  if (audits.docs.some((d) => d.data().action === 'message.post' && d.data().detail && String(d.data().detail.channelId || '').startsWith('dm_'))) {
+    throw new Error('DM post wrote an audit row');
+  }
 });
 
 await step('a member or bot cannot read or post to someone else\'s DM', async () => {

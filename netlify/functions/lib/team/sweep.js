@@ -4,6 +4,7 @@ const claims = require('./claims');
 const { DEFAULTS } = require('./defaults');
 const { toMs } = require('./tokens');
 const { outboxRecord } = require('./outbox');
+const { isPersonalTicket } = require('./access');
 
 async function sweepWorkspace(db, workspaceId, nowMs = Date.now()) {
   const expired = await claims.sweepExpired(db, { workspaceId, nowMs });
@@ -15,7 +16,7 @@ async function sweepWorkspace(db, workspaceId, nowMs = Date.now()) {
   const unclaimed = [];
   for (const doc of tickets.docs) {
     const t = doc.data();
-    if (!t.important || t.blocked || t.assigneeBotId) continue;
+    if (!t.important || t.blocked || t.assigneeBotId || isPersonalTicket(t)) continue;
     const created = toMs(t.createdAt) || nowMs;
     if (nowMs - created < waitMs) continue;
     const eventId = `${workspaceId}_${doc.id}_unclaimed`;
