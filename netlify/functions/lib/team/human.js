@@ -261,6 +261,10 @@ async function ticketDetail(db, { workspaceId, uid, ticketId }) {
   await loadHuman(db, workspaceId, uid);
   const snap = await db.doc(P.ticket(workspaceId, ticketId)).get();
   if (!snap.exists) throw err(404, 'NOT_FOUND', 'Ticket not found');
+  const ticket = snap.data();
+  if ((ticket.labels || []).includes('personal') && !personal.ownsPersonal(ticket, uid)) {
+    throw err(404, 'NOT_FOUND', 'Ticket not found');
+  }
   const handoffs = await db.collection(P.handoffs(workspaceId, ticketId)).get();
   const prId = snap.data().currentPrId;
   const prSnap = prId ? await db.doc(P.pr(workspaceId, prId)).get() : null;
