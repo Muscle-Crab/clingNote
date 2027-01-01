@@ -43,6 +43,37 @@ await step('outsider cannot read the board', async () => {
   }
 });
 
+await step('request body cannot override the authenticated uid', async () => {
+  try {
+    await dispatch(db, outsider, { action: 'board', workspaceId: globalThis.__ws, uid: owner.uid });
+    throw new Error('expected NOT_MEMBER');
+  } catch (e) {
+    if (e.code !== 'NOT_MEMBER') throw e;
+  }
+  try {
+    await dispatch(db, outsider, { action: 'issueKey', workspaceId: globalThis.__ws, botId: 'bot_crabby', uid: owner.uid });
+    throw new Error('expected NOT_MEMBER');
+  } catch (e) {
+    if (e.code !== 'NOT_MEMBER') throw e;
+  }
+});
+
+await step('bootstrap fails closed without an owner allow-list, and unverified email is rejected', async () => {
+  const savedUids = process.env.TEAM_OWNER_UIDS;
+  const savedEmails = process.env.TEAM_OWNER_EMAILS;
+  delete process.env.TEAM_OWNER_UIDS;
+  delete process.env.TEAM_OWNER_EMAILS;
+  const closed = await dispatch(db, { uid: 'ZZBOARDNew', email: 'new@example.test', name: 'New' }, { action: 'session' });
+  if (closed.canBootstrap) throw new Error('empty allow-list must deny bootstrap');
+  process.env.TEAM_OWNER_EMAILS = 'owner@example.test';
+  const unverified = await dispatch(db, { uid: 'ZZBOARDMail', email: 'owner@example.test', emailVerified: false, name: 'Mail' }, { action: 'session' });
+  if (unverified.canBootstrap) throw new Error('unverified email must not bootstrap');
+  const verified = await dispatch(db, { uid: 'ZZBOARDMail', email: 'owner@example.test', emailVerified: true, name: 'Mail' }, { action: 'session' });
+  if (!verified.canBootstrap) throw new Error('verified owner email should bootstrap');
+  process.env.TEAM_OWNER_UIDS = savedUids;
+  if (savedEmails) process.env.TEAM_OWNER_EMAILS = savedEmails; else delete process.env.TEAM_OWNER_EMAILS;
+});
+
 await step('owner creates a backlog ticket and moves it to Ready', async () => {
   const created = await dispatch(db, owner, {
     action: 'createTicket', workspaceId: globalThis.__ws,
