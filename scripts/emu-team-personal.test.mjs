@@ -245,6 +245,33 @@ await step('botStatus and the board hide a personal ticket id from other members
     body: { leaseId: claimed.leaseId, attempt: claimed.attempt, fencingToken: claimed.fencingToken, handoff: { done: 'Secret done', next: 'Owner review', blockers: '' } },
     headers: { 'idempotency-key': 'handoff-personal-secret' },
   });
+  const handoffAudits = await db.collection(`botWorkspaces/${workspaceId}/audit`).get();
+  const handoffAudit = handoffAudits.docs.map((d) => d.data()).find((a) => a.action === 'ticket.handoff' && a.ticketId === created.ticketId);
+  if (!handoffAudit) throw new Error('handoff audit missing top-level ticketId');
+});
+
+await step('stopBot redacts a personal ticket id and gates the stop audit row', async () => {
+  await model.addHumanMember(db, { workspaceId, uid: 'ZZPERAdmin', displayName: 'Admin', role: 'admin' });
+  const admin = { uid: 'ZZPERAdmin', email: 'admin@example.test', name: 'Admin' };
+  const created = await dispatch(db, owner, { action: 'createPersonal', workspaceId, fields: { title: 'Stop secret', assignee: 'crabby' } });
+  await dispatch(db, owner, { action: 'moveTicket', workspaceId, ticketId: created.ticketId, status: 'ready' });
+  const issued = await dispatch(db, owner, { action: 'issueKey', workspaceId, botId: 'bot_crabby' });
+  const auth = await botApi.authenticate(db, issued.token);
+  await botApi.route(db, auth, {
+    method: 'POST', path: `/tickets/${created.ticketId}/claim`, body: {},
+    headers: { 'idempotency-key': 'claim-personal-stop' },
+  });
+  await dispatch(db, admin, { action: 'setBotPaused', workspaceId, botId: 'bot_crabby', paused: true });
+  const pauseAudits = await db.collection(`botWorkspaces/${workspaceId}/audit`).get();
+  const pauseAudit = pauseAudits.docs.map((d) => ({ id: d.id, ...d.data() })).find((a) => a.action === 'bot.pause' && a.detail && a.detail.botId === 'bot_crabby' && a.ticketId === created.ticketId);
+  if (!pauseAudit) throw new Error('bot.pause audit missing top-level ticketId');
+  const stopped = await dispatch(db, admin, { action: 'stopBot', workspaceId, botId: 'bot_crabby' });
+  if (stopped.ticketId !== 'personal') throw new Error('stopBot leaked a personal ticket id');
+  const stopAudits = await db.collection(`botWorkspaces/${workspaceId}/audit`).get();
+  const stopAudit = stopAudits.docs.map((d) => ({ id: d.id, ...d.data() })).find((a) => a.action === 'bot.stop' && a.ticketId === created.ticketId);
+  if (!stopAudit) throw new Error('bot.stop audit missing top-level ticketId');
+  const ownerStop = await dispatch(db, owner, { action: 'ticketDetail', workspaceId, ticketId: created.ticketId });
+  if (!ownerStop.ticket) throw new Error('owner lost access after stop');
 });
 
 await step('bots cannot read personal tickets unless assigned to them', async () => {

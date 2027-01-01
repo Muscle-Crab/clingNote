@@ -261,27 +261,50 @@ async function revokeKeys(db, { workspaceId, uid, botId, nowMs = Date.now() }) {
   return { revoked: n };
 }
 
+async function currentBotTicketId(db, workspaceId, botId) {
+  const snap = await db.doc(P.botStatus(workspaceId, botId)).get();
+  if (!snap.exists) return null;
+  const status = await claims.resolveBotStatus(db, workspaceId, botId, snap.data());
+  return status.activeTicketId || null;
+}
+
+async function visibleTicketId(db, workspaceId, ticketId, uid) {
+  if (!ticketId) return null;
+  const snap = await db.doc(P.ticket(workspaceId, ticketId)).get();
+  if (!snap.exists) return ticketId;
+  if ((snap.data().labels || []).includes('personal') && !canAccessTicket({ type: 'human', id: uid }, snap.data())) {
+    return 'personal';
+  }
+  return ticketId;
+}
+
 async function setBotPaused(db, { workspaceId, uid, name, botId, paused, nowMs = Date.now() }) {
   const member = await loadHuman(db, workspaceId, uid);
   requireAdmin(member);
   const statusRef = db.doc(P.botStatus(workspaceId, botId));
   const snap = await statusRef.get();
   if (!snap.exists) throw err(404, 'BOT_NOT_FOUND', 'Bot not found');
+  const ticketId = await currentBotTicketId(db, workspaceId, botId);
   await statusRef.set({
     paused: !!paused, state: paused ? 'paused' : (snap.data().activeTicketId ? 'working' : 'idle'),
     updatedAt: new Date(nowMs), version: (snap.data().version || 1) + 1,
   }, { merge: true });
-  await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: paused ? 'bot.pause' : 'bot.play', detail: { botId }, nowMs });
+  await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: paused ? 'bot.pause' : 'bot.play', ticketId, detail: { botId }, nowMs });
   return { ok: true, paused: !!paused };
 }
 
 async function stopBot(db, { workspaceId, uid, name, botId, nowMs = Date.now() }) {
   const member = await loadHuman(db, workspaceId, uid);
   requireAdmin(member);
+  const ticketId = await currentBotTicketId(db, workspaceId, botId);
   await setBotPaused(db, { workspaceId, uid, name, botId, paused: true, nowMs });
   const released = await claims.forceRelease(db, { workspaceId, botId, nowMs, reason: 'stopped by owner' });
-  await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: 'bot.stop', detail: { botId, released }, nowMs });
-  return { ok: true, ...released };
+  const realTicketId = released.ticketId || ticketId || null;
+  await writeAudit(db, {
+    workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName,
+    action: 'bot.stop', ticketId: realTicketId, detail: { botId, released: { released: !!released.released, ticketId: realTicketId } }, nowMs,
+  });
+  return { ok: true, released: !!released.released, ticketId: await visibleTicketId(db, workspaceId, realTicketId, uid) };
 }
 
 async function ticketDetail(db, { workspaceId, uid, ticketId }) {
