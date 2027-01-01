@@ -25,7 +25,7 @@ const bar = readFileSync(new URL('../src/components/home/ProgressBar.vue', impor
 assert.match(home, /:points="shownCardPts"/);
 assert.match(home, /:today-points="sessionCardPts != null \? todayCardPts : null"/);
 assert.match(home, /sessionGoal\(todayTasksForTarget\.value \|\| \[\]/);
-assert.match(home, /cardAward\(isViewingToday\.value \? \(dayTasks\.value \|\| \[\]\) : \[\]/);
+assert.match(home, /cardAward\(isViewingToday\.value \? \(bucketDayTasks\.value \|\| \[\]\) : \[\]/);
 assert.match(bar, /class="pts-copy"/);
 assert.match(bar, /white-space:\s*nowrap/);
 console.log('progress card: session points follow the lock strip, 2 of 26 is 8%');

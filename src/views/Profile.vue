@@ -122,6 +122,10 @@
             </div>
           </section>
 
+          <section class="pf-card pf-card--flush" data-test="profile-default-category">
+            <div class="pf-row pf-row--stack"><span class="pf-ico" aria-hidden="true">🗂️</span><span class="pf-row-title">Default for new tasks<small class="pf-dl-sub">Personal or Work. Home's switch can still change the list.</small>
+              <span class="pf-seg" role="radiogroup" aria-label="Default for new tasks"><button v-for="o in TASK_CATS" :key="o.v" type="button" role="radio" class="pf-seg-btn" :class="{ 'pf-seg-btn--on': defaultTaskCategory === o.v }" :aria-checked="defaultTaskCategory === o.v" :data-test="'default-cat-' + o.v" @click="onDefaultTaskCategory(o.v)">{{ o.l }}</button></span></span></div>
+          </section>
           <section class="pf-card pf-card--flush" data-test="appearance-setting">
             <div class="pf-row pf-row--stack"><span class="pf-ico" aria-hidden="true">🎨</span><span class="pf-row-title">Theme
               <span class="pf-seg" role="radiogroup" aria-label="Theme"><button v-for="o in THEME_OPTS" :key="o.v" type="button" role="radio" class="pf-seg-btn" :class="{ 'pf-seg-btn--on': appearance.mode === o.v }" :aria-checked="appearance.mode === o.v" :data-test="'theme-' + o.v" @click="setAppearance({ mode: o.v })">{{ o.l }}</button></span></span></div>
@@ -207,6 +211,8 @@ import { wakeLockNote } from '@/utils/wakeLock';
 import { readAutoFocus, writeAutoFocus } from '@/utils/focusAutoStart';
 import { readFocusMode, writeFocusModeCache, saveFocusMode, focusModeFromDoc, subscribeFocusMode } from '@/utils/focusModePref';
 import { saveUserFields } from '@/utils/userDoc';
+import { defaultTaskCategoryFromDoc, normBucket } from '@/utils/taskBucket';
+import { defaultTaskCategory, setDefaultTaskCategory } from '@/composables/useTaskCategory';
 loadLockIn(true).catch(() => {});
 import { wake, wakeSupported, loadWake, setWakeEnabled, setWakeTime, setWakePromptTime, setWakeDays } from '@/composables/useWakeAlarm';
 import { toMin } from '@/utils/wakeAlarm';
@@ -349,6 +355,15 @@ import { normBlocks, blocksSummary, durLabel, FOCUS_CHOICES } from '@/utils/time
 import { exportTasks, importTasks } from '@/composables/useTaskBackup';
 import { readTextFile } from '@/utils/fileSave';
 const THEME_OPTS = [{ v: 'system', l: 'System' }, { v: 'light', l: 'Light' }, { v: 'dark', l: 'Dark' }];
+const TASK_CATS = [{ v: 'personal', l: 'Personal' }, { v: 'work', l: 'Work' }];
+const onDefaultTaskCategory = async (v) => {
+  const b = normBucket(v);
+  defaultTaskCategory.value = b;
+  const uid = auth.currentUser && auth.currentUser.uid;
+  if (!uid) return;
+  try { await setDefaultTaskCategory(uid, b); if (userData.value) userData.value = { ...userData.value, defaultTaskCategory: b }; }
+  catch (e) { console.warn('default task category', e && e.message); }
+};
 const TEXT_OPTS = [{ v: 'system', l: 'Auto', a: 'System size' }, { v: 'm', l: 'A', a: 'Default' }, { v: 'l', l: 'A+', a: 'Large' }, { v: 'xl', l: 'A++', a: 'Larger' }];
 const calNative = isNativeIOS(); const calBusy = ref(false); const calMsg = ref(''); const icsInput = ref(null);
 if (auth.currentUser) initCalendarSync(auth.currentUser.uid);
@@ -509,6 +524,7 @@ const fetchUserData = async () => {
     const docSnap = await withTimeout(getDoc(doc(db, own ? 'users' : 'publicProfiles', targetId)), 10000, 'getDoc');
     if (docSnap.exists()) {
       userData.value = own ? { ...fromAuth(user), ...docSnap.data() } : docSnap.data();
+      if (own) defaultTaskCategory.value = defaultTaskCategoryFromDoc(userData.value);
     } else if (own) {
       // Older accounts may have no users/{uid} doc: create a minimal one (no billing fields), but don't block on it.
       userData.value = fromAuth(user);

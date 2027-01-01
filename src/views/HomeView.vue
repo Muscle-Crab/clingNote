@@ -68,7 +68,7 @@
         <DayTemplatesSheet v-if="tplOpen" :templates="dayTemplates" :task-count="templateItemCount" :busy="tplBusy" :error="tplError" :note="tplNote" @apply="applyDayTemplate" @save="saveDayTemplate" @remove="removeDayTemplate" @close="tplOpen = false" />
         <DayStartPrompt v-if="dayPromptOpen" :initial-hours="eh.hoursPref.value" :now-ms="eh.nowMs" :tz="eh.plan.value?.tz || ''" :busy="ehBusy" :error="ehStartError" :tasks="todayTasksForTarget" :stats="eh.stats.value" :earned="pointsAccumulated || 0" @confirm="confirmDayStart" @skip="skipLockIn" :can-lock="lockAvailable()" :apps="sessionAppsPick" @pick-apps="pickSessionApps"><template #checkin><CheckinRow :value="checkin" @pick="saveCheckin" /></template></DayStartPrompt>
 
-        <ProgressBar :locked="!proNow" @pro="gatePro(_proRouter, 'points')" :percentage="calculateCompletionPercentage()" :milestones="milestones" :done="completedTaskCount || 0" :total="dayTasks.length"
+        <ProgressBar :locked="!proNow" @pro="gatePro(_proRouter, 'points')" :percentage="calculateCompletionPercentage()" :milestones="milestones" :done="completedTaskCount || 0" :total="bucketDayTasks.length"
                      :streak="streak" :streak-status="streakStatus" :streak-progress="streakProgress" :streak-min="DAILY_STREAK_MIN" :freezes="streakFreezes" :points="shownCardPts" :target="shownSessionTarget" :session-key="sessionGateKey" :points-caption="sessionCardPts != null ? 'This session' : 'Today'" :today-points="sessionCardPts != null ? todayCardPts : null" :off-today="isViewingToday && offToday" :uid="userId || ''" :hold="!!rewardScreen || !!lossScreen" />
 
       </section>
@@ -152,8 +152,8 @@
 
 
         <div v-else class="task-list-wrap">
-          <TaskListHeader :label="isViewingToday ? 'Today' : FULL_DAY_NAMES[selectedDayIndex]" :is-today="isViewingToday" :completed="completedTaskCount" :total="dayTasks.length"
-                          :sound-enabled="soundEnabled" :boss-voice-on="!voMuted" :assistant-live="askOpen" :show-completed="showCompleted" v-model:prefs="viewPrefs" @toggle-sound="toggleSound" @toggle-boss-voice="setVoMuted(!voMuted)" @open-assistant="openAssistant" @toggle-completed="showCompleted = !showCompleted" @show-tips="replayTips"
+          <TaskListHeader :label="isViewingToday ? 'Today' : FULL_DAY_NAMES[selectedDayIndex]" :is-today="isViewingToday" :completed="completedTaskCount" :total="bucketDayTasks.length"
+                          :sound-enabled="soundEnabled" :boss-voice-on="!voMuted" :assistant-live="askOpen" :show-completed="showCompleted" v-model:prefs="viewPrefs" :bucket="activeTaskCategory" @update:bucket="onTaskBucket" @toggle-sound="toggleSound" @toggle-boss-voice="setVoMuted(!voMuted)" @open-assistant="openAssistant" @toggle-completed="showCompleted = !showCompleted" @show-tips="replayTips"
                           :day-tools="isViewingToday && !!userId" @plan-day="openPlanDay" @templates="openTemplates" />
           <RoutineStrip v-if="isViewingToday && routineItems.length" :items="routineItems" :week="routineWeekStats" @toggle="toggleRoutineTask" />
 
@@ -162,7 +162,8 @@
           <TimeBlockSchedule v-if="showSchedule" :schedule="schedule" />
 
 
-          <p v-if="viewPrefs.filter !== 'all' && isViewingToday && visibleTaskCount === 0" class="filter-empty">No tasks match this filter.</p>
+          <p v-if="bucketDayTasks.length === 0" class="filter-empty">No {{ activeTaskCategory === 'work' ? 'Work' : 'Personal' }} tasks yet.</p>
+          <p v-else-if="viewPrefs.filter !== 'all' && isViewingToday && visibleTaskCount === 0" class="filter-empty">No tasks match this filter.</p>
 
           <div v-if="rollover && isViewingToday" class="rollover-banner" data-test="rollover-banner" role="status">
             <button type="button" class="rollover-banner__body" @click="highlightRollover">🌅 {{ rollover.message }}</button>
@@ -208,7 +209,7 @@
             </div>
           </div>
 
-          <IdleState v-if="dayTasks.length > 0 && dayTasks.every(task => task.completed) && !showCompleted" :wrapped="!!daySession.ended" :count="dayTasks.length" />
+          <IdleState v-if="bucketDayTasks.length > 0 && bucketDayTasks.every(task => task.completed) && !showCompleted" :wrapped="!!daySession.ended" :count="bucketDayTasks.length" />
 
 
           <WontDoList v-if="wontDoTasks.length > 0 && !selectedDayRoutine?.every(task => task.completed)" :tasks="wontDoTasks" @undo="undoWontDo" />
@@ -250,6 +251,8 @@ import { useSounds } from '@/composables/useSounds';
 import { patchStoredTask, loadDayTasks, commitDayTasks } from '@/composables/useDayPersistence';
 import { activeFromForDay, isHiddenOnDate, seriesDays, withoutSeries } from '@/utils/repeat';
 import { useTaskViewPrefs } from '@/composables/useTaskViewPrefs';
+import { activeTaskCategory, loadTaskCategory, setActiveTaskCategory } from '@/composables/useTaskCategory';
+import { filterByBucket, labelsForBucket } from '@/utils/taskBucket';
 import { viewTasks, canReorder, applyManualOrder, normalizePrefs, visibleCount, shouldHandleShortcut } from '@/utils/taskView';
 import { ACTIVE_CAP, taskKey, activeCount, loadSummary, buildSchedule } from '@/utils/taskPlanning';
 import { localYMD, localYMDOffset, isStaleCompletion, pruneStaleDay, rememberCompleted } from '@/utils/localDate';
@@ -1053,8 +1056,10 @@ const deferTo = (d) => (d && d === viewTabDate.value ? '' : deferredDateFor(d, g
 const viewTabDate = computed(() => tabDays.value[selectedDayIndex.value]?.date || '');
 const staleHere = (t) => isStaleOnTab(t, selectedDayIndex.value, viewTabDate.value, todayStr.value); // leftovers from a past occurrence of this weekday
 const dayTasks = computed(() => selectedDayRoutine.value.filter((t) => !isHiddenOnDate(t, viewTabDate.value) && !staleHere(t)));
+const bucketDayTasks = computed(() => filterByBucket(dayTasks.value, activeTaskCategory.value)); // list / progress / points; lock + session still use the full day
 const hasHiddenCopies = computed(() => dayTasks.value.length !== selectedDayRoutine.value.length);
-const viewItems = computed(() => viewTasks(selectedDayRoutine.value, effectivePrefs.value).filter((i) => !isHiddenOnDate(i.task, viewTabDate.value) && !staleHere(i.task)));
+const viewItems = computed(() => viewTasks(filterByBucket(selectedDayRoutine.value, activeTaskCategory.value), effectivePrefs.value).filter((i) => !isHiddenOnDate(i.task, viewTabDate.value) && !staleHere(i.task)));
+const onTaskBucket = (next) => { setActiveTaskCategory(userId.value, next); };
 const displayTasks = computed(() => viewItems.value.map((i) => i.task));
 // ---- Plan my day (user picks start + hours; preview; saved only on Confirm) ----
 const planOpen = ref(false); const planBusy = ref(false); const planError = ref('');
@@ -1103,7 +1108,7 @@ const applyDayTemplate = async (tpl) => {
 const renderKeyMap = computed(() => { const keys = uniqueRenderKeys(displayTasks.value, taskKey); return new Map(displayTasks.value.map((t, i) => [t, keys[i]])); });
 const rkey = (t) => renderKeyMap.value.get(t) || taskKey(t);
 // A saved status filter can hide tasks with no other trace on screen: say how many and clear the filter on tap.
-const coverage = computed(() => listCoverage({ dayTasks: dayTasks.value, displayTasks: displayTasks.value, isToday: isViewingToday.value, showCompleted: showCompleted.value }));
+const coverage = computed(() => listCoverage({ dayTasks: bucketDayTasks.value, displayTasks: displayTasks.value, isToday: isViewingToday.value, showCompleted: showCompleted.value }));
 const revealHidden = () => { if (normalizePrefs(viewPrefs.value).filter !== 'all') viewPrefs.value = { ...normalizePrefs(viewPrefs.value), filter: 'all' }; };
 const visibleTaskCount = computed(() => visibleCount(viewItems.value, showCompleted.value));
 const reorderable = computed(() => canReorder(effectivePrefs.value) && !hasHiddenCopies.value); // locked day too: a drag only writes sortOrder (slot positions never move)
@@ -1156,11 +1161,11 @@ const closeModal = () => {
 const selectedDayIndex = ref(-1);
 // Fresh Add-task form. Repeat defaults to "Just once" (one-time); Daily/Weekly are opt-in.
 const blankTask = () => ({
-  title: '', anonymous: false, time: '', priority: 'low', labels: [], notes: '', selectedDays: [], position: 0, type: 'one-time',
+  title: '', anonymous: false, time: '', priority: 'low', labels: labelsForBucket(activeTaskCategory.value), notes: '', selectedDays: [], position: 0, type: 'one-time',
   dueDate: '', startTime: '', estimateMin: '', nextAction: '', status: 'todo', pendingOn: '',
   sched: blankSchedule(),
   reminder: { datetime: '', repeat: '' },
-  category: '', remindOffsets: [], location: '', travelMin: 15, // B44 extras (taskExtras.js)
+  category: activeTaskCategory.value === 'work' ? 'work' : '', remindOffsets: [], location: '', travelMin: 15, // B44 extras (taskExtras.js)
 });
 const newTask = ref(blankTask());
 
@@ -1985,6 +1990,7 @@ onAuthStateChanged(auth, async(user) => {
 });
 
 const userId = ref(null);
+watch(userId, (uid) => { if (uid) loadTaskCategory(uid); }, { immediate: true });
 
 // ─── Scheduled tasks (field scheduledTasks on users/{uid}; see utils/scheduling.js) ───
 const scheduledList = ref([]);
@@ -2046,7 +2052,7 @@ const submitScheduledTask = async () => {
   const nt = newTask.value; const sc = nt.sched;
   const bad = validateSchedule(sc, getTodayId());
   if (bad) { error.value = bad; return false; }
-  const labels = typeof nt.labels === 'string' ? nt.labels.split(',').map(l => l.trim()).filter(Boolean) : (nt.labels || []);
+  const labels = labelsForBucket(activeTaskCategory.value, typeof nt.labels === 'string' ? nt.labels.split(',').map(l => l.trim()).filter(Boolean) : (nt.labels || []));
   const fields = {
     title: nt.title, important: false, visibility: 'public', anonymous: !!nt.anonymous, time: '', priority: nt.priority, labels, notes: nt.notes, userId: userId.value,
     status: nt.status || 'todo', pendingOn: nt.status === 'pending' ? (nt.pendingOn || '').trim() : '', dueDate: nt.dueDate || '', startTime: nt.startTime || '',
@@ -2317,10 +2323,9 @@ const addNewTask = async () => {
     if (capMsg) { error.value = capMsg; return false; }
   }
 
-  const labels =
-      typeof newTask.value.labels === 'string'
-          ? newTask.value.labels.split(',').map(label => label.trim())
-          : [];
+  const labels = labelsForBucket(activeTaskCategory.value, typeof newTask.value.labels === 'string'
+          ? newTask.value.labels.split(',').map(label => label.trim()).filter(Boolean)
+          : (newTask.value.labels || []));
 
   const task = {
     title: newTask.value.title.trim(),
@@ -2732,7 +2737,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('focus', refreshCalendar);
 });
 const todayIdx = computed(() => new Date(calendarNow.value).getDay());
-const calculateCompletionPercentage = () => completionPercentage(selectedDayRoutine.value, wontDoTasks.value.length, selectedDayIndex.value, todayIdx.value);
+const calculateCompletionPercentage = () => completionPercentage(bucketDayTasks.value, wontDoTasks.value.length, selectedDayIndex.value, todayIdx.value);
 const daysLeftInYear = computed(() => daysLeftInYearFrom(new Date(calendarNow.value)));
 const heroTitle = computed(() => heroTitleFor(selectedDayIndex.value, todayIdx.value));
 // "Make today count." -> lead "Make today " + accent "count." (last word in the accent colour)
@@ -3032,7 +3037,7 @@ const isSpinning = (index) => {
 };
 
 const completedTaskCount = computed(() => {
-  return dayTasks.value.filter(task => task.completed).length;
+  return bucketDayTasks.value.filter(task => task.completed).length;
 });
 const listening = ref(false);
 const voiceOpen = ref(false); // modal visibility (independent of whether recognition actually started)
@@ -4262,7 +4267,7 @@ const gpOn = computed(() => isStrictMode.value && strictAllowed.value); // game 
 // The progress card and the shield use the same sessionGoal pair (points finished inside this session, against the
 // target on the card). A baseline taken after the work must not leave the shield up while the card shows the goal met.
 const cardPointsOf = (t) => (gpOn.value ? GP.sizePoints(t, chipValues(t).minutes) : chipValues(t).points);
-const todayCardPts = computed(() => cardAward(isViewingToday.value ? (dayTasks.value || []) : [], cardPointsOf));
+const todayCardPts = computed(() => cardAward(isViewingToday.value ? (bucketDayTasks.value || []) : [], cardPointsOf));
 const sessionCardPts = computed(() => {
   const l = eh.lock.value;
   if (!isViewingToday.value || !eh.running.value || !l || !(Number(l.startMs) > 0)) return null;
