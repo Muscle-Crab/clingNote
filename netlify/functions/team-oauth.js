@@ -55,7 +55,7 @@ const handler = async (event, deps = {}) => {
     if (event.httpMethod === 'POST' && (op === 'preview' || op === 'approve' || op === 'deny')) {
       const user = await verifyHuman(event, deps);
       const body = parseBody(event);
-      if (op === 'preview') return reply(200, await oauth.previewAuthorize(db, { uid: user.uid, query: body }));
+      if (op === 'preview') return reply(200, await oauth.previewOrAutoApprove(db, { uid: user.uid, name: user.name, query: body, nowMs }));
       if (op === 'approve') return reply(200, await oauth.approveAuthorize(db, { uid: user.uid, name: user.name, body, nowMs }));
       return reply(200, await oauth.denyAuthorize(db, { uid: user.uid, body }));
     }
