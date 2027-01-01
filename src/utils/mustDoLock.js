@@ -26,7 +26,7 @@ export async function syncMustDoLock() {
 }
 
 export async function liftMustDoLock() {
-  if (!lockAvailable()) return;
-  const native = await clingLock.status();
-  if (native && native.locked && (!native.label || native.label === LABEL)) await clingLock.stopLock();
+  const status = await syncMustDoLock();
+  if (status && (status.openMustDos || []).length) return status;
+  return status;
 }

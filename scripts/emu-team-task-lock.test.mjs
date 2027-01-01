@@ -41,14 +41,35 @@ await step('must-do personal tasks lock, bot work does not, and done lifts the l
 
 await step('emergency unlock waits, then lifts the lock', async () => {
   await dispatch(db, owner, { action: 'createPersonal', workspaceId, fields: { title: 'Call bank', assignee: 'me', mustDo: true } });
+  const { emergencyUnlock } = require('../netlify/functions/lib/team/taskLock.js');
+  const started = Date.now();
   try {
-    await dispatch(db, owner, { action: 'emergencyUnlock', workspaceId, waitedSec: 5 });
-    throw new Error('emergency unlock skipped the wait');
+    await emergencyUnlock(db, { workspaceId, uid: owner.uid, waitedSec: 30, nowMs: started });
+    throw new Error('client waitedSec must not skip the server wait');
   } catch (e) {
     if (e.code !== 'WAIT_REQUIRED') throw e;
   }
-  const opened = await dispatch(db, owner, { action: 'emergencyUnlock', workspaceId, waitedSec: 30 });
+  try {
+    await emergencyUnlock(db, { workspaceId, uid: owner.uid, waitedSec: 30, nowMs: started + 5000 });
+    throw new Error('emergency unlock skipped the server wait');
+  } catch (e) {
+    if (e.code !== 'WAIT_REQUIRED') throw e;
+  }
+  const opened = await emergencyUnlock(db, { workspaceId, uid: owner.uid, nowMs: started + 30000 });
   if (opened.locked) throw new Error('emergency unlock did not lift');
+});
+
+await step('a viewer cannot complete an assigned personal ticket', async () => {
+  const model = require('../netlify/functions/lib/team/model.js');
+  await model.addHumanMember(db, { workspaceId, uid: 'ZZLOCKViewer', displayName: 'Viewer', role: 'viewer' });
+  const ticket = await dispatch(db, owner, { action: 'createPersonal', workspaceId, fields: { title: 'Viewer chore', assignee: 'me', mustDo: true } });
+  await db.doc(`botWorkspaces/${workspaceId}/tickets/${ticket.ticketId}`).set({ assigneeHumanUid: 'ZZLOCKViewer' }, { merge: true });
+  try {
+    await dispatch(db, { uid: 'ZZLOCKViewer', email: 'viewer@example.test', name: 'Viewer' }, { action: 'completePersonal', workspaceId, ticketId: ticket.ticketId });
+    throw new Error('viewer completed a personal ticket');
+  } catch (e) {
+    if (e.code !== 'FORBIDDEN') throw e;
+  }
 });
 
 await step('unfinished must-dos roll to today', async () => {
