@@ -73,6 +73,19 @@ async function postMessage(db, { workspaceId, channelId, author, text, attachmen
     const auditTicketId = ticketId || ticketIdFromChannel(channelId);
     await writeAudit(db, { workspaceId, actorType: author.type, actorId: author.id, actorName: author.name, action: 'message.post', ticketId: auditTicketId, detail: { channelId, mentions }, nowMs });
   }
+  const mentionTicketId = ticketId || ticketIdFromChannel(channelId);
+  for (const mentionId of mentions) {
+    if (mentionId === author.id) continue;
+    const mentioned = members.find((m) => m.id === mentionId);
+    if (!mentioned || mentioned.type !== 'bot') continue;
+    try {
+      const wake = require('./wake');
+      await wake.notifyMention(db, {
+        workspaceId, botId: mentionId, ticketId: mentionTicketId, nowMs,
+        reason: String(channelId || '').startsWith('ticket_') ? 'help' : 'mention',
+      });
+    } catch (e) { /* wake stays best-effort so a down bot URL cannot undo a comment */ }
+  }
   return { id: ref.id, ...msg };
 }
 

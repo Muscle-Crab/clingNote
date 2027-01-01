@@ -52,7 +52,7 @@ Implemented in `netlify/functions/lib/team/claims.js`.
 8. Worker writes must present the current attempt and fencing token. Expired or revoked leases are rejected even before a sweep runs.
 9. Lease expiry returns the ticket to Ready with `interrupted`. Urgent tickets, or a second failure, become Blocked.
 
-Pilot defaults: one bot named Crabby, repository `Muscle-Crab/clingNote` until Dalton chooses another (`TEAM_PILOT_REPO` or the workspace `pilot.repository` field), owner merge approval off unless the workspace turns it on, daily digest plus urgent pings. Start and finish alerts are pending immediately; other non-urgent events wait for the digest. Heartbeats never notify. Delivery stays off unless `TEAM_NOTIFY_SEND=1`, and CI never sends. When several pending alerts are waiting for the same owner, they go out as one push. Push uses the existing OneSignal setup and links to `TEAM_APP_URL` plus `/team`. OneSignal web push is still restricted to clingnote.com until Dalton approves adding clingnote.netlify.app. ClingNote has no email service.
+Pilot defaults: one bot named Crabby, no required repository, owner merge approval off unless the workspace turns it on, daily digest plus urgent pings. Tickets may name any project, or none, and may link any https repo, doc, or App Store page. Start and finish alerts are pending immediately; other non-urgent events wait for the digest. Heartbeats never notify. Delivery stays off unless `TEAM_NOTIFY_SEND=1`, and CI never sends. When several pending alerts are waiting for the same owner, they go out as one push. Push uses the existing OneSignal setup and links to `TEAM_APP_URL` plus `/team`. OneSignal web push is still restricted to clingnote.com until Dalton approves adding clingnote.netlify.app. ClingNote has no email service.
 
 ## Owner decisions recorded in settings
 
@@ -60,7 +60,7 @@ Pilot defaults: one bot named Crabby, repository `Muscle-Crab/clingNote` until D
 - `balanceByAccount: true`
 - `mergeApproval: false` (owner approval before merge is optional and off by default; a submitted ticket or PR can merge after the single reviewer bot approves)
 - Pilot bot: Crabby
-- Pilot repository default: `Muscle-Crab/clingNote` (easy to change; final repo still undecided)
+- Workspace repository: optional. Tickets are project-agnostic.
 - Notifications: `digest-plus-urgent`
 
 ## Must-do app lock

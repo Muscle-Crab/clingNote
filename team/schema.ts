@@ -172,6 +172,8 @@ export interface BotTicket {
   outOfScope: string;
   stopIf: string;
   repo: string;
+  project: string;
+  projectLinks: { kind: 'repo' | 'doc' | 'app_store' | 'link'; url: string }[];
   category: 'personal' | 'work';
   notes: string;
   targetBranch: string;
@@ -414,4 +416,4 @@ export const DEFAULT_WORKSPACE_SETTINGS: WorkspaceSettings = {
 };
 
 export const PILOT_BOTS = ['Crabby'] as const;
-export const DEFAULT_PILOT_REPOSITORY = 'Muscle-Crab/clingNote';
+export const DEFAULT_PILOT_REPOSITORY = '';

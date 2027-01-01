@@ -31,7 +31,7 @@ const auth = await botApi.authenticate(db, issued.token);
 await step('GET /me returns Crabby and the default repo', async () => {
   const me = await botApi.route(db, auth, { method: 'GET', path: '/me', headers: {} });
   if (me.name !== 'Crabby') throw new Error('expected Crabby, got ' + me.name);
-  if (me.repository !== 'Muscle-Crab/clingNote') throw new Error('repo ' + me.repository);
+  if (me.repository) throw new Error('repo should be optional, got ' + me.repository);
 });
 
 await step('Crabby claims, reads current ticket, hands off', async () => {

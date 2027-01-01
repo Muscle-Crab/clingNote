@@ -13,6 +13,7 @@ const { deliverOutbox } = require('./notifySend');
 const jira = require('./jira');
 const review = require('./review');
 const attachments = require('./attachments');
+const { ticketMatchesProject } = require('./project');
 
 async function maybeDeliver(db) {
   try { await deliverOutbox(db); } catch (e) { /* delivery stays best-effort and gated */ }
@@ -108,6 +109,7 @@ async function listTickets(db, auth, query = {}) {
   let rows = snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((t) => botCanSeeTicket(t, auth.botId));
   if (query.status) rows = rows.filter((t) => t.status === query.status);
   if (query.important === '1' || query.important === true) rows = rows.filter((t) => t.important);
+  if (query.project) rows = rows.filter((t) => ticketMatchesProject(t, query.project));
   rows = rows.map((t) => ({
     ...t,
     childIds: (t.childIds || []).filter((childId) => byId[childId] && botCanSeeTicket(byId[childId], auth.botId)),
@@ -153,7 +155,13 @@ async function handoff(db, auth, { leaseId, attempt, fencingToken, idempotencyKe
     handoff: note, nowMs,
   });
   const toBotId = note && (note.toBotId || note.nextBotId);
-  if (toBotId) await jira.handoffToBot(db, { workspaceId: auth.workspaceId, botId: auth.botId, toBotId, ticketId: result.ticketId, nowMs });
+  if (toBotId) {
+    await jira.handoffToBot(db, { workspaceId: auth.workspaceId, botId: auth.botId, toBotId, ticketId: result.ticketId, nowMs });
+    try {
+      const wake = require('./wake');
+      await wake.notifyMention(db, { workspaceId: auth.workspaceId, botId: toBotId, ticketId: result.ticketId, nowMs, reason: 'handoff' });
+    } catch (e) { /* wake stays best-effort */ }
+  }
   await writeAudit(db, { workspaceId: auth.workspaceId, actorType: 'bot', actorId: auth.botId, actorName: auth.bot.displayName, action: 'ticket.handoff', ticketId: result.ticketId, nowMs });
   await maybeDeliver(db);
   return { ...result, toBotId: toBotId || null };
@@ -176,7 +184,7 @@ async function updateTicket(db, auth, { ticketId, leaseId, attempt, fencingToken
   return { ok: true };
 }
 
-const BOT_CREATE_FIELDS = ['title', 'description', 'goal', 'acceptanceCriteria', 'outOfScope', 'stopIf', 'priority', 'repo', 'proofRequired', 'important', 'blockedByIds', 'parentId', 'category', 'notes', 'kind'];
+const BOT_CREATE_FIELDS = ['title', 'description', 'goal', 'acceptanceCriteria', 'outOfScope', 'stopIf', 'priority', 'repo', 'project', 'projectLinks', 'proofRequired', 'important', 'blockedByIds', 'parentId', 'category', 'notes', 'kind'];
 
 function allowBotCreateFields(fields = {}) {
   const out = {};
@@ -320,6 +328,39 @@ async function route(db, auth, { method, path, query, body, headers, nowMs = Dat
     return messages.postMessage(db, {
       workspaceId: auth.workspaceId, channelId,
       text: body && body.text, attachments: body && body.attachments, ticketId: body && body.ticketId, nowMs,
+      author: { id: auth.botId, type: 'bot', name: auth.bot.displayName },
+    });
+  }
+  const comment = /^\/tickets\/([^/]+)\/comments$/.exec(p);
+  if (method === 'POST' && comment) {
+    requireScope(auth.scopes, 'messages:write');
+    await loadBotTicket(db, auth.workspaceId, comment[1], auth.botId);
+    return messages.postMessage(db, {
+      workspaceId: auth.workspaceId, channelId: messages.ticketChannel(comment[1]), ticketId: comment[1],
+      text: body && body.text, attachments: body && body.attachments, nowMs,
+      author: { id: auth.botId, type: 'bot', name: auth.bot.displayName },
+    });
+  }
+  if (method === 'GET' && comment) {
+    requireScope(auth.scopes, 'messages:read');
+    await loadBotTicket(db, auth.workspaceId, comment[1], auth.botId);
+    const channelId = messages.ticketChannel(comment[1]);
+    return { channelId, messages: await messages.listMessages(db, { workspaceId: auth.workspaceId, channelId }) };
+  }
+  const help = /^\/tickets\/([^/]+)\/help$/.exec(p);
+  if (method === 'POST' && help) {
+    requireScope(auth.scopes, 'messages:write');
+    await loadBotTicket(db, auth.workspaceId, help[1], auth.botId);
+    const target = String((body && (body.toBotId || body.toBot || body.mention)) || '').trim();
+    if (!target) throw err(400, 'BAD_REQUEST', 'toBotId required');
+    const members = await db.collection(P.members(auth.workspaceId)).get();
+    const bot = members.docs.map((d) => ({ id: d.id, ...d.data() }))
+      .find((m) => m.type === 'bot' && (m.id === target || String(m.verifiedName || m.displayName || '').toLowerCase() === target.toLowerCase()));
+    if (!bot) throw err(404, 'BOT_NOT_FOUND', 'Help target bot not found');
+    const reason = String((body && (body.reason || body.text)) || 'Need help').slice(0, 400);
+    return messages.postMessage(db, {
+      workspaceId: auth.workspaceId, channelId: messages.ticketChannel(help[1]), ticketId: help[1],
+      text: `@${bot.verifiedName || bot.displayName} ${reason}`, nowMs,
       author: { id: auth.botId, type: 'bot', name: auth.bot.displayName },
     });
   }
