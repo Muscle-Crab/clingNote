@@ -7,7 +7,7 @@ export const MANAGER_ROUTE = '/pals?tab=manager';
 export const PALS_ROUTE = '/pals?tab=pals';
 export const HOME_ROUTE = '/home';
 
-const OUR_HOSTS = /^(clingnot|clingnote)\.netlify\.app$|^(www\.)?clingnote\.com$|^localhost$/i;
+const OUR_HOSTS = /^(clingnot|clingnote)\.netlify\.app$|^localhost$/i;
 // In-app paths a notification may open (anything else falls back to Home).
 const ALLOWED = /^\/(home|pals|manage|upcoming|discipline|profile|onboarding|paywall)(\/|\?|$)/;
 

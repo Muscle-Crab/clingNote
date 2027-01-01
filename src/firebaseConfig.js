@@ -3,6 +3,7 @@ import { initializeFirestore, connectFirestoreEmulator } from 'firebase/firestor
 import { getAnalytics } from "firebase/analytics";
 import { getAuth, connectAuthEmulator, initializeAuth, browserLocalPersistence } from 'firebase/auth';
 import { isNative } from '@/utils/platform';
+import { SAME_ORIGIN_AUTH_HOSTS } from '@/config/webAuth';
 
 const firebaseConfig = {
     apiKey: "AIzaSyD0aH-KpmPalq4U-WCpt6OXeVuEkgdRo0Y",
@@ -18,6 +19,10 @@ const firebaseConfig = {
 // auth + firestore emulators under a demo-* project id, which can never reach production. Never set for real builds.
 const EMU = process.env.VUE_APP_FIREBASE_EMULATORS === '1';
 if (EMU) firebaseConfig.projectId = 'demo-clingnote';
+// Production website: Netlify proxies Firebase's auth helper so redirect sign-in stays on the same origin.
+// Requires https://<each host>/__/auth/handler as an authorized redirect URI on the Google OAuth web client.
+const useSameOriginAuth = !isNative() && !EMU && typeof window !== 'undefined' && SAME_ORIGIN_AUTH_HOSTS.includes(window.location.hostname);
+if (useSameOriginAuth) firebaseConfig.authDomain = window.location.host;
 const app = initializeApp(firebaseConfig);
 if (!isNative() && !EMU) { try { getAnalytics(app); } catch (e) { /* analytics is optional */ } } // not in the iOS shell: keeps the App Privacy label minimal
 // ignoreUndefinedProperties: a stray `undefined` field (e.g. legacy tasks without `status`) is dropped instead of failing the whole write.
