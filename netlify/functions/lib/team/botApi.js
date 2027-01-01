@@ -9,6 +9,7 @@ const { DEFAULTS } = require('./defaults');
 const github = require('./github');
 const messages = require('./messages');
 const { canAccessTicket, loadAccessibleTicket } = require('./access');
+const { ceilingForBot, expandScopes } = require('./scopes');
 const { deliverOutbox } = require('./notifySend');
 const jira = require('./jira');
 
@@ -25,8 +26,8 @@ const ROLE_SCOPES = {
 };
 
 function allowedScopes(bot, keyScopes) {
-  const ceiling = (bot.scopesCeiling && bot.scopesCeiling.length) ? bot.scopesCeiling : (ROLE_SCOPES[bot.role] || ROLE_SCOPES.viewer);
-  const granted = (keyScopes && keyScopes.length) ? keyScopes : ceiling;
+  const ceiling = ceilingForBot(bot);
+  const granted = (keyScopes && keyScopes.length) ? expandScopes(keyScopes) : ceiling;
   return granted.filter((s) => ceiling.includes(s));
 }
 

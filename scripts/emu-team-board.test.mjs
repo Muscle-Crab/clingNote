@@ -18,14 +18,14 @@ const step = async (name, fn) => {
   catch (e) { results.push(['FAIL', name, e && e.message ? e.message : String(e)]); }
 };
 
-await step('bootstrap creates workspace, project, and Crabby', async () => {
+await step('bootstrap creates workspace, project, and the four pilot bots', async () => {
   const session = await dispatch(db, owner, { action: 'session' });
   if (!session.canBootstrap) throw new Error('owner should be able to bootstrap the first workspace');
   const created = await dispatch(db, owner, { action: 'bootstrap' });
   if (!created.workspaceId) throw new Error('missing workspace');
   const board = await dispatch(db, owner, { action: 'board', workspaceId: created.workspaceId });
   const names = board.members.filter((m) => m.type === 'bot').map((m) => m.displayName);
-  if (names.join(',') !== 'Crabby') throw new Error('pilot bot missing: ' + names.join(','));
+  if (names.slice().sort().join(',') !== 'Ad,Crabby,Ian,Nori') throw new Error('pilot bots missing: ' + names.join(','));
   const crabby = board.members.find((m) => m.id === 'bot_crabby');
   if (!crabby || crabby.avatarShape !== 'star' || crabby.avatarColor !== 'red') throw new Error('Crabby default look missing');
   if ((board.workspace.pilot && board.workspace.pilot.repository) !== 'Muscle-Crab/clingNote') {
@@ -121,6 +121,32 @@ await step('owner can change a bot shape and color', async () => {
   const crabby = board.members.find((m) => m.id === 'bot_crabby');
   if (crabby.avatarShape !== 'heart' || crabby.avatarColor !== 'pink') throw new Error('board missing new look');
   await dispatch(db, owner, { action: 'setBotLook', workspaceId: globalThis.__ws, botId: 'bot_crabby', avatarShape: 'star', avatarColor: 'red' });
+});
+
+await step('owner can issue, rotate, and revoke a bot key, and scopes stay on the bot', async () => {
+  const crabby = (await dispatch(db, owner, { action: 'board', workspaceId: globalThis.__ws })).members.find((m) => m.id === 'bot_crabby');
+  if (!(crabby.scopesCeiling || []).includes('work') || !(crabby.scopesCeiling || []).includes('review')) throw new Error('default scopes missing');
+  const issued = await dispatch(db, owner, { action: 'issueKey', workspaceId: globalThis.__ws, botId: 'bot_nori' });
+  if (!issued.token) throw new Error('nori key missing');
+  const rotated = await dispatch(db, owner, { action: 'rotateKey', workspaceId: globalThis.__ws, botId: 'bot_nori' });
+  if (!rotated.token || rotated.token === issued.token) throw new Error('rotate did not mint a new key');
+  const botApi = require('../netlify/functions/lib/team/botApi.js');
+  try {
+    await botApi.authenticate(db, issued.token);
+    throw new Error('old key should be revoked');
+  } catch (e) {
+    if (e.code !== 'TOKEN_REVOKED') throw e;
+  }
+  await dispatch(db, owner, { action: 'setBotScopes', workspaceId: globalThis.__ws, botId: 'bot_nori', scopes: ['work'] });
+  const auth = await botApi.authenticate(db, rotated.token);
+  if (auth.scopes.includes('reviews:write')) throw new Error('review scope survived a work-only ceiling');
+  await dispatch(db, owner, { action: 'revokeKeys', workspaceId: globalThis.__ws, botId: 'bot_nori' });
+  try {
+    await botApi.authenticate(db, rotated.token);
+    throw new Error('revoked rotated key should fail');
+  } catch (e) {
+    if (e.code !== 'TOKEN_REVOKED') throw e;
+  }
 });
 
 await step('account deletion archives the owned workspace and revokes keys', async () => {
