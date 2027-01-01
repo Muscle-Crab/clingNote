@@ -20,6 +20,7 @@
       </div>
       <div class="tm-tools">
         <button type="button" class="tm-btn" data-test="team-new" :disabled="busy" @click="creating = true">New ticket</button>
+        <button type="button" class="tm-mini" data-test="team-messages" @click="openMessages('general')">Messages</button>
         <label class="tm-filter">Filter
           <select v-model="filter" data-test="team-filter">
             <option value="all">All</option>
@@ -92,7 +93,26 @@
           <button type="button" class="tm-btn" data-test="ticket-approve" :disabled="busy || demo" @click="approve">Approve</button>
           <button type="button" class="tm-mini" data-test="ticket-changes" :disabled="busy || demo" @click="changes">Request changes</button>
         </div>
+        <button type="button" class="tm-mini" @click="openMessages('ticket_' + selected.id)">Ticket chat</button>
         <button type="button" class="tm-mini" @click="selected = null">Close</button>
+      </div>
+    </div>
+
+    <div v-if="chatOpen" class="tm-sheet" data-test="team-chat" @click.self="chatOpen = false">
+      <div class="tm-panel">
+        <div class="tm-row">
+          <button type="button" class="tm-mini" @click="openMessages('general')">#general</button>
+          <button type="button" class="tm-mini" @click="openMessages(null, 'bot_crabby')">DM Crabby</button>
+        </div>
+        <div class="tm-chat">
+          <p v-for="m in chat" :key="m.id"><b>{{ m.authorName }}</b> {{ m.text }} <small v-if="m.mentions && m.mentions.length">@{{ m.mentions.join(' @') }}</small></p>
+        </div>
+        <form class="tm-row" @submit.prevent="sendChat">
+          <input v-model="chatText" data-test="team-chat-text" maxlength="4000" placeholder="Message @Crabby" />
+          <input type="file" data-test="team-chat-file" @change="onChatFile" />
+          <button type="submit" class="tm-btn" :disabled="busy || demo">Send</button>
+        </form>
+        <button type="button" class="tm-mini" @click="chatOpen = false">Close</button>
       </div>
     </div>
   </div>
@@ -103,6 +123,7 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { teamApi } from '@/composables/useTeam';
 import { TEAM_DEMO } from '@/utils/teamDemo';
+import { upload } from '@/services/fileStorage';
 
 const route = useRoute();
 const demo = computed(() => route.query.demo === '1' || route.path === '/__mock/team');
@@ -117,6 +138,12 @@ const selected = ref(null);
 const selectedPr = ref(null);
 const form = reactive({ title: '', goal: '', acceptance: '', outOfScope: '', stopIf: '', priority: 'normal', important: false, repo: 'Muscle-Crab/clingNote' });
 const pilotRepo = ref('Muscle-Crab/clingNote');
+const chatOpen = ref(false);
+const chat = ref([]);
+const chatText = ref('');
+const chatChannel = ref('general');
+const chatTo = ref('');
+const chatFile = ref(null);
 const columns = [
   { id: 'backlog', label: 'Backlog' },
   { id: 'ready', label: 'Ready' },
@@ -163,6 +190,28 @@ const load = async () => {
 const run = async (fn) => { busy.value = true; error.value = ''; try { await fn(); await load(); } catch (e) { error.value = e.message; } finally { busy.value = false; } };
 const bootstrap = () => run(async () => { const r = await teamApi('bootstrap'); workspaceId.value = r.workspaceId; });
 const saveRepo = () => run(() => teamApi('setPilotRepo', { workspaceId: workspaceId.value, repository: pilotRepo.value }));
+const openMessages = async (channelId, toId) => {
+  chatOpen.value = true;
+  chatChannel.value = channelId || '';
+  chatTo.value = toId || '';
+  if (demo.value) { chat.value = [{ id: 'm1', authorName: 'Crabby', text: 'Ready for the next ticket.', mentions: [] }]; return; }
+  try {
+    const r = await teamApi('listMessages', { workspaceId: workspaceId.value, channelId: channelId || undefined, toId: toId || undefined });
+    chat.value = r.messages || [];
+  } catch (e) { error.value = e.message; }
+};
+const onChatFile = (e) => { chatFile.value = (e.target.files && e.target.files[0]) || null; };
+const sendChat = () => run(async () => {
+  const attachments = [];
+  if (chatFile.value) {
+    const up = await upload(chatFile.value, { kind: 'task-file' });
+    attachments.push({ ref: up.key, name: chatFile.value.name, contentType: chatFile.value.type });
+  }
+  await teamApi('postMessage', { workspaceId: workspaceId.value, channelId: chatChannel.value || undefined, toId: chatTo.value || undefined, text: chatText.value, attachments });
+  chatText.value = '';
+  chatFile.value = null;
+  await openMessages(chatChannel.value, chatTo.value);
+});
 const play = (botId) => run(() => teamApi('setBotPaused', { workspaceId: workspaceId.value, botId, paused: false }));
 const pause = (botId) => run(() => teamApi('setBotPaused', { workspaceId: workspaceId.value, botId, paused: true }));
 const stop = (botId) => run(() => teamApi('stopBot', { workspaceId: workspaceId.value, botId }));
@@ -224,6 +273,8 @@ onMounted(load);
 .tm-check { flex-direction: row !important; align-items: center; }
 .tm-row { display: flex; gap: 8px; flex-wrap: wrap; }
 .tm-flag { color: #FBBF24; font-size: 13px; }
+.tm-chat { max-height: 40vh; overflow: auto; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.tm-chat p { margin: 0; }
 @media (min-width: 900px) {
   .tm-col { flex-basis: 200px; }
   .tm-sheet { align-items: center; }
