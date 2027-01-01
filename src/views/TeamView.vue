@@ -111,6 +111,10 @@
         <p class="tm-muted">Repo: {{ selected.repo || '—' }} · rank {{ selected.rank || 0 }}</p>
         <p v-if="selected.childIds && selected.childIds.length" class="tm-muted">Children: {{ selected.childIds.join(', ') }}</p>
         <p v-if="selectedPr && prHref(selectedPr)" class="tm-muted" data-test="ticket-pr">PR: <a :href="prHref(selectedPr)" target="_blank" rel="noopener noreferrer">{{ selectedPr.repo }}#{{ selectedPr.number }}</a> · {{ selectedPr.reviewStatus }}<span v-if="selectedPr.risky"> · risky</span></p>
+        <div v-if="screenshots.length" class="tm-shots" data-test="ticket-screenshots">
+          <p class="tm-muted">Screenshots</p>
+          <p v-for="s in screenshots" :key="s.attachmentId">{{ s.name }} · {{ s.contentType }}</p>
+        </div>
         <button v-if="mergeApprovalOn && selectedPr && !selectedPr.mergeApprovedBy" type="button" class="tm-mini" data-test="pr-merge-ok" :disabled="busy || demo" @click="approveMerge">OK merge</button>
         <div class="tm-row">
           <button type="button" class="tm-mini" data-test="ticket-ready" :disabled="busy || demo" @click="move('ready')">Ready</button>
@@ -182,6 +186,7 @@ const filter = ref('all');
 const creating = ref(false);
 const selected = ref(null);
 const selectedPr = ref(null);
+const screenshots = ref([]);
 const form = reactive({ title: '', description: '', goal: '', acceptance: '', outOfScope: '', stopIf: '', priority: 'normal', important: false, repo: 'Muscle-Crab/clingNote' });
 const shapes = SHAPES;
 const colors = COLORS;
@@ -326,7 +331,7 @@ const open = async (t) => {
   selected.value = t;
   selectedPr.value = t.pr || null;
   if (demo.value) return;
-  try { const d = await teamApi('ticketDetail', { workspaceId: workspaceId.value, ticketId: t.id }); selected.value = d.ticket; selectedPr.value = d.pr; } catch (e) { error.value = e.message; }
+  try { const d = await teamApi('ticketDetail', { workspaceId: workspaceId.value, ticketId: t.id }); selected.value = d.ticket; selectedPr.value = d.pr; screenshots.value = d.screenshots || []; } catch (e) { error.value = e.message; }
 };
 const approveMerge = () => run(async () => { await teamApi('approvePrMerge', { workspaceId: workspaceId.value, prId: selectedPr.value.id }); selected.value = null; selectedPr.value = null; });
 const create = () => run(async () => {
