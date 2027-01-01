@@ -82,16 +82,32 @@ await step('javascript PR urls and missing tickets are rejected', async () => {
   if (orphan.exists) throw new Error('missing ticket created a PR record');
 });
 
-await step('risky merge stays blocked until Dalton OKs it, and merge is never executed here', async () => {
+await step('merge stays blocked until the reviewer approves, and owner approval is optional', async () => {
+  const ws = (await db.doc(`botWorkspaces/${workspaceId}`).get()).data();
+  if (!ws.settings || ws.settings.mergeApproval !== false) throw new Error('owner merge approval should default off');
   try {
     await github.requestMerge(db, { workspaceId, prId: globalThis.__pr });
     throw new Error('expected MERGE_BLOCKED');
   } catch (e) {
     if (e.code !== 'MERGE_BLOCKED') throw e;
   }
+  await db.doc(`botWorkspaces/${workspaceId}/tickets/${ticket.ticketId}`).set({
+    status: 'done', submittedByBotId: 'bot_crabby', reviewerBotId: 'bot_ad',
+    reviewRound: 1, reviewApprovedRound: 1, reviewApprovedBy: 'bot_ad', reviewApprovedSha: null,
+  }, { merge: true });
+  const allowed = await github.requestMerge(db, { workspaceId, prId: globalThis.__pr });
+  if (!allowed.allowed || allowed.merged) throw new Error('reviewer approval should allow merge without owner OK');
+  await dispatch(db, owner, { action: 'setMergeApproval', workspaceId, mergeApproval: true });
+  try {
+    await github.requestMerge(db, { workspaceId, prId: globalThis.__pr });
+    throw new Error('expected owner-ok-required');
+  } catch (e) {
+    if (e.code !== 'MERGE_BLOCKED') throw e;
+  }
   await dispatch(db, owner, { action: 'approvePrMerge', workspaceId, prId: globalThis.__pr });
   const result = await github.requestMerge(db, { workspaceId, prId: globalThis.__pr });
   if (result.merged) throw new Error('must not merge');
+  await dispatch(db, owner, { action: 'setMergeApproval', workspaceId, mergeApproval: false });
 });
 
 await step('sync without a stored token keeps the stored PR state', async () => {

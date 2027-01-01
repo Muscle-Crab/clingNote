@@ -21,6 +21,8 @@ assert.ok(view.includes('data-test="team-new-description"'));
 assert.ok(view.includes('AssigneeChip'));
 assert.ok(fs.readFileSync(new URL('../src/components/team/BotBlob.vue', import.meta.url), 'utf8').includes('ellipse'));
 assert.ok(fs.readFileSync(new URL('../src/utils/teamAvatars.js', import.meta.url), 'utf8').includes('rounded-square'));
+assert.ok(view.includes('data-test="team-merge-approval"'));
+assert.ok(view.includes('Require owner approval before merge'));
 assert.ok(view.includes('data-test="ticket-rank-up"'));
 assert.ok(view.includes('Crabby') || fs.readFileSync(new URL('../src/utils/teamDemo.js', import.meta.url), 'utf8').includes('Crabby'));
 assert.ok(fs.readFileSync(new URL('../src/utils/teamDemo.js', import.meta.url), 'utf8').includes('Muscle-Crab/clingNote'));

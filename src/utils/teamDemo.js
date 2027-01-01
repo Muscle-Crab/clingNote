@@ -1,6 +1,6 @@
 // Fixture board for local screenshots and the development mock route. Never used against production data.
 export const TEAM_DEMO = {
-  workspace: { id: 'demo', name: 'Team', reviewCount: 1, reviewWipLimit: 3, status: 'active', pilot: { bots: ['Nori', 'Ad', 'Ian', 'Crabby'], repository: 'Muscle-Crab/clingNote' } },
+  workspace: { id: 'demo', name: 'Team', reviewCount: 1, reviewWipLimit: 3, status: 'active', settings: { mergeApproval: false }, pilot: { bots: ['Nori', 'Ad', 'Ian', 'Crabby'], repository: 'Muscle-Crab/clingNote' } },
   me: { id: 'owner', role: 'owner', displayName: 'Dalton', type: 'human' },
   members: [
     { id: 'owner', type: 'human', displayName: 'Dalton', role: 'owner', icon: null },

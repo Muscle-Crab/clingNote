@@ -52,13 +52,13 @@ Implemented in `netlify/functions/lib/team/claims.js`.
 8. Worker writes must present the current attempt and fencing token. Expired or revoked leases are rejected even before a sweep runs.
 9. Lease expiry returns the ticket to Ready with `interrupted`. Urgent tickets, or a second failure, become Blocked.
 
-Pilot defaults: one bot named Crabby, repository `Muscle-Crab/clingNote` until Dalton chooses another (`TEAM_PILOT_REPO` or the workspace `pilot.repository` field), human OK only on risky merges, daily digest plus urgent pings. Start and finish alerts are pending immediately; other non-urgent events wait for the digest. Heartbeats never notify. Delivery stays off unless `TEAM_NOTIFY_SEND=1`, and CI never sends. Push uses the existing OneSignal setup. ClingNote has no email service.
+Pilot defaults: one bot named Crabby, repository `Muscle-Crab/clingNote` until Dalton chooses another (`TEAM_PILOT_REPO` or the workspace `pilot.repository` field), owner merge approval off unless the workspace turns it on, daily digest plus urgent pings. Start and finish alerts are pending immediately; other non-urgent events wait for the digest. Heartbeats never notify. Delivery stays off unless `TEAM_NOTIFY_SEND=1`, and CI never sends. Push uses the existing OneSignal setup. ClingNote has no email service.
 
 ## Owner decisions recorded in settings
 
 - `maxActiveTicketsPerBot: 1`
 - `balanceByAccount: true`
-- `mergeApproval: 'risky-only'` (migrations, security rules, auth, payments, deploy config, deletions, or large diffs; unknown diffs require a human)
+- `mergeApproval: false` (owner approval before merge is optional and off by default; a submitted ticket or PR can merge after the single reviewer bot approves)
 - Pilot bot: Crabby
 - Pilot repository default: `Muscle-Crab/clingNote` (easy to change; final repo still undecided)
 - Notifications: `digest-plus-urgent`

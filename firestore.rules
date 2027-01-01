@@ -606,6 +606,11 @@ service cloud.firestore {
           allow list: if false;
           allow write: if false;
         }
+        match /reviews/{reviewId} {
+          allow get: if teamTicketReadable(workspaceId, ticketId);
+          allow list: if false;
+          allow write: if false;
+        }
       }
       match /botStatus/{botId} {
         allow read: if teamHumanMember(workspaceId);

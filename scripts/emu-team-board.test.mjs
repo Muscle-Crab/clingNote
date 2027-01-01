@@ -105,13 +105,36 @@ await step('play pause stop stay owner-only and stop releases work', async () =>
 });
 
 await step('review cap and approvals', async () => {
+  const botApi = require('../netlify/functions/lib/team/botApi.js');
   await dispatch(db, owner, { action: 'setBotPaused', workspaceId: globalThis.__ws, botId: 'bot_crabby', paused: false });
-  await dispatch(db, owner, { action: 'assignTicket', workspaceId: globalThis.__ws, ticketId: globalThis.__ticket, botId: 'bot_crabby' });
-  await dispatch(db, owner, { action: 'moveTicket', workspaceId: globalThis.__ws, ticketId: globalThis.__ticket, status: 'in_review' });
+  await dispatch(db, owner, { action: 'registerBot', workspaceId: globalThis.__ws, bot: { displayName: 'Ad', botId: 'bot_ad', role: 'reviewer', accountId: 'acct-ad' } });
+  const crabbyKey = await dispatch(db, owner, { action: 'issueKey', workspaceId: globalThis.__ws, botId: 'bot_crabby' });
+  const adKey = await dispatch(db, owner, { action: 'issueKey', workspaceId: globalThis.__ws, botId: 'bot_ad' });
+  const crabby = await botApi.authenticate(db, crabbyKey.token);
+  const ad = await botApi.authenticate(db, adKey.token);
+  const claimed = await botApi.route(db, crabby, {
+    method: 'POST', path: `/tickets/${globalThis.__ticket}/claim`, headers: { 'idempotency-key': 'claim-board-review' },
+  });
+  try {
+    await dispatch(db, owner, { action: 'moveTicket', workspaceId: globalThis.__ws, ticketId: globalThis.__ticket, status: 'in_review' });
+    throw new Error('owner move to review should fail before submit');
+  } catch (e) {
+    if (e.code !== 'SUBMIT_REQUIRED') throw e;
+  }
+  await botApi.route(db, crabby, {
+    method: 'POST', path: `/tickets/${globalThis.__ticket}/submit-review`,
+    body: { handoff: { done: 'Board work', next: 'Review', blockers: '' } },
+    headers: { 'x-team-lease': claimed.leaseId, 'x-team-attempt': String(claimed.attempt), 'x-team-fencing': claimed.fencingToken },
+  });
+  await botApi.route(db, ad, {
+    method: 'POST', path: `/tickets/${globalThis.__ticket}/test-results`,
+    body: { summary: 'Board tests passed', passed: true }, headers: {},
+  });
+  await botApi.route(db, ad, { method: 'POST', path: `/tickets/${globalThis.__ticket}/approve-review`, headers: {} });
   await dispatch(db, owner, { action: 'approveTicket', workspaceId: globalThis.__ws, ticketId: globalThis.__ticket });
   const board = await dispatch(db, owner, { action: 'board', workspaceId: globalThis.__ws });
   const ticket = board.tickets.find((t) => t.id === globalThis.__ticket);
-  if (ticket.status !== 'done') throw new Error('approval did not mark done');
+  if (ticket.status !== 'done') throw new Error('reviewer approval did not mark done');
 });
 
 await step('owner can change a bot shape and color', async () => {
