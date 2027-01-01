@@ -88,6 +88,7 @@ await step('approval is bound to the PR head SHA when a PR is linked', async () 
 });
 
 await step('review tools refuse tickets that are not submitted', async () => {
+  await db.doc(`botWorkspaces/${workspaceId}/botStatus/bot_ad`).set({ activeReviewTicketId: null, state: 'idle' }, { merge: true });
   const ticket = await dispatch(db, owner, { action: 'createTicket', workspaceId, fields: { title: 'Still working', status: 'ready' } });
   const claimed = await botApi.route(db, crabby, {
     method: 'POST', path: `/tickets/${ticket.ticketId}/claim`, headers: { 'idempotency-key': 'claim-review-open' },
@@ -138,9 +139,54 @@ await step('review tools refuse tickets that are not submitted', async () => {
   if (changed.status !== 'ready') throw new Error('changes did not return the ticket');
   const reviewer = (await db.doc(`botWorkspaces/${workspaceId}/botStatus/bot_ad`).get()).data();
   if (reviewer.activeReviewTicketId || reviewer.state !== 'idle') throw new Error('reviewer stayed busy after requesting changes');
+  const after = (await db.doc(`botWorkspaces/${workspaceId}/tickets/${ticket.ticketId}`).get()).data();
+  if (after.reviewerBotId) throw new Error('reviewer assignment was not cleared');
+});
+
+await step('a busy reviewer is queued, and an expired review lease gets one replacement', async () => {
+  await dispatch(db, owner, { action: 'registerBot', workspaceId, bot: { displayName: 'Ian', botId: 'bot_ian', role: 'worker', accountId: 'acct-ian' } });
+  await db.doc(`botWorkspaces/${workspaceId}/botStatus/bot_ad`).set({
+    activeReviewTicketId: 'held-review', state: 'reviewing',
+  }, { merge: true });
+  await dispatch(db, owner, { action: 'setBotPaused', workspaceId, botId: 'bot_crabby', paused: false });
+  const work = await dispatch(db, owner, { action: 'createTicket', workspaceId, fields: { title: 'Queue review', status: 'ready' } });
+  const claimed = await botApi.route(db, crabby, {
+    method: 'POST', path: `/tickets/${work.ticketId}/claim`, headers: { 'idempotency-key': 'queue-claim' },
+  });
+  const submitted = await botApi.route(db, crabby, {
+    method: 'POST', path: `/tickets/${work.ticketId}/submit-review`,
+    body: { reviewerBotId: 'bot_ad' },
+    headers: { 'x-team-lease': claimed.leaseId, 'x-team-attempt': String(claimed.attempt), 'x-team-fencing': claimed.fencingToken },
+  });
+  if (submitted.reviewerBotId !== 'bot_ad' || !submitted.reviewQueued) throw new Error('busy reviewer was not queued');
+  const adStatus = (await db.doc(`botWorkspaces/${workspaceId}/botStatus/bot_ad`).get()).data();
+  if (adStatus.activeReviewTicketId === work.ticketId) throw new Error('busy reviewer received a second active review');
+  await db.doc(`botWorkspaces/${workspaceId}/tickets/${work.ticketId}`).set({
+    reviewQueued: false, reviewLeaseExpiresAt: new Date(Date.now() - 1000),
+  }, { merge: true });
+  await db.doc(`botWorkspaces/${workspaceId}/botStatus/bot_ad`).set({ activeReviewTicketId: work.ticketId }, { merge: true });
+  const review = require('../netlify/functions/lib/team/review.js');
+  const moved = await review.sweepReviewLeases(db, { workspaceId, nowMs: Date.now() });
+  if (!moved.includes(work.ticketId)) throw new Error('expired review was not reassigned');
+  const after = (await db.doc(`botWorkspaces/${workspaceId}/tickets/${work.ticketId}`).get()).data();
+  if (!after.reviewerBotId || after.reviewerBotId === 'bot_ad' || after.reviewerBotId === 'bot_crabby') {
+    throw new Error('expired review was not given to exactly one replacement');
+  }
+});
+
+await step('queued review cannot be approved, and two assigns do not overwrite the active review', async () => {
+  const review = require('../netlify/functions/lib/team/review.js');
+  await db.doc(`botWorkspaces/${workspaceId}/botStatus/bot_ad`).set({ activeReviewTicketId: 'held-review', state: 'reviewing' }, { merge: true });
+  const first = await review.assignReview(db, { workspaceId, ticketId: 'race-a', reviewerId: 'bot_ad', round: 1, nowMs: Date.now() });
+  const second = await review.assignReview(db, { workspaceId, ticketId: 'race-b', reviewerId: 'bot_ad', round: 1, nowMs: Date.now() });
+  if (first || second) throw new Error('busy reviewer was assigned another review');
+  const status = (await db.doc(`botWorkspaces/${workspaceId}/botStatus/bot_ad`).get()).data();
+  if (status.activeReviewTicketId !== 'held-review') throw new Error('active review was overwritten');
+  await db.doc(`botWorkspaces/${workspaceId}/botStatus/bot_ad`).set({ activeReviewTicketId: null, activeTicketId: null, state: 'idle' }, { merge: true });
 });
 
 await step('merge waits for reviewer approval and owner approval stays optional', async () => {
+  await db.doc(`botWorkspaces/${workspaceId}/botStatus/bot_ad`).set({ activeReviewTicketId: null, activeTicketId: null, state: 'idle' }, { merge: true });
   const ws = (await db.doc(`botWorkspaces/${workspaceId}`).get()).data();
   if (!ws.settings || ws.settings.mergeApproval !== false) throw new Error('owner merge approval should default off');
   const ticket = await dispatch(db, owner, { action: 'createTicket', workspaceId, fields: { title: 'Merge after review', status: 'ready', repo: 'Muscle-Crab/clingNote' } });

@@ -203,14 +203,14 @@ function applyPoolDelta(tx, poolEntry, { activeDelta = 0, idleAdd = null, idleRe
   poolEntry.data.idleBotIds = [...idle];
 }
 
-function releaseLeaseInTx(tx, db, { workspaceId, botId, status, ticketSnap, pools, nowMs, reason, markInterrupted, blockTicket, notifyOwner, ws }) {
+function releaseLeaseInTx(tx, db, { workspaceId, botId, status, ticketSnap, pools, nowMs, reason, markInterrupted, blockTicket, notifyOwner, ws, nextStatus = null }) {
   const ticketId = status.activeTicketId;
   const attempt = ticketSnap && ticketSnap.exists && ticketSnap.data().attempt ? ticketSnap.data().attempt.number : 0;
   const leaseId = status.leaseId;
   if (ticketSnap && ticketSnap.exists) {
     const t = ticketSnap.data();
     const next = {
-      status: t.status === 'in_progress' ? 'ready' : t.status,
+      status: nextStatus || (t.status === 'in_progress' ? 'ready' : t.status),
       assigneeBotId: t.assigneeBotId === botId ? null : t.assigneeBotId,
       attempt: t.attempt,
       interrupted: markInterrupted ? true : !!t.interrupted,
@@ -696,7 +696,7 @@ async function resumeTicket(db, { workspaceId, botId, ticketId = null, nowMs = D
   };
 }
 
-async function releaseLease(db, { workspaceId, botId, leaseId, attempt, fencingToken, idempotencyKey, handoff, nowMs = Date.now() }) {
+async function releaseLease(db, { workspaceId, botId, leaseId, attempt, fencingToken, idempotencyKey, handoff, nowMs = Date.now(), nextStatus = null }) {
   await requireIdempotency(idempotencyKey);
   if (!handoff || !handoff.done || !handoff.next) throw err(400, 'HANDOFF_REQUIRED', 'Release requires a handoff note with done and next');
   const hash = payloadHash({ workspaceId, botId, leaseId, attempt, handoff });
@@ -721,7 +721,7 @@ async function releaseLease(db, { workspaceId, botId, leaseId, attempt, fencingT
     });
     releaseLeaseInTx(tx, db, {
       workspaceId, botId, status, ticketSnap, pools, nowMs, reason: 'released',
-      markInterrupted: false, blockTicket: false, notifyOwner: false, ws: wsSnap.data(),
+      markInterrupted: false, blockTicket: false, notifyOwner: false, ws: wsSnap.data(), nextStatus,
     });
     const settings = settingsOf(wsSnap.exists ? wsSnap.data() : {});
     if (settings.notifications ? settings.notifications.completeAlerts !== false : true) {
@@ -827,5 +827,5 @@ async function forceRelease(db, { workspaceId, botId, nowMs = Date.now(), reason
 
 module.exports = {
   claimNext, claimTicket, assignTicket, reassignLiveTicket, heartbeat, checkpoint, resumeTicket, releaseLease, expireLease, sweepExpired, forceRelease,
-  assertLease, leaseExpired, payloadHash, PRIORITY_RANK, sortTickets, resolveBotStatus, PERSONAL_MARKER,
+  assertLease, assertLeaseInTx, releaseLeaseInTx, leaseExpired, payloadHash, PRIORITY_RANK, sortTickets, resolveBotStatus, PERSONAL_MARKER,
 };

@@ -304,7 +304,8 @@ async function route(db, auth, { method, path, query, body, headers, nowMs = Dat
     requireScope(auth.scopes, 'tickets:write');
     return review.submitForReview(db, {
       workspaceId: auth.workspaceId, botId: auth.botId, ticketId: submit[1],
-      leaseId, attempt, fencingToken, note: body && (body.handoff || body.note), testResults: body && body.testResults, nowMs,
+      leaseId, attempt, fencingToken, note: body && (body.handoff || body.note), testResults: body && body.testResults,
+      reviewerBotId: body && body.reviewerBotId, nowMs,
     });
   }
   const tests = /^\/tickets\/([^/]+)\/test-results$/.exec(p);
