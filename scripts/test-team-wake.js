@@ -15,6 +15,14 @@ assert.strictEqual(isBlockedAddress('169.254.169.254'), true);
 assert.strictEqual(isBlockedAddress('::1'), true);
 assert.strictEqual(isBlockedAddress('fd00::1'), true);
 assert.strictEqual(isBlockedAddress('8.8.8.8'), false);
+assert.strictEqual(isBlockedAddress('64:ff9b::7f00:1'), true); // NAT64 64:ff9b::/96
+assert.strictEqual(isBlockedAddress('::ffff:0:7f00:1'), true); // ::ffff:0:0:0/96
+assert.strictEqual(isBlockedAddress('::7f00:1'), true); // ::/96 IPv4-compatible
+assert.strictEqual(isBlockedAddress('fec0::1'), true); // fec0::/10
+assert.strictEqual(isBlockedAddress('100::1'), true); // 100::/64
+assert.strictEqual(isBlockedAddress('0:0:0:0:0:ffff:7f00:1'), true); // expanded mapped loopback
+assert.strictEqual(isBlockedAddress('240.0.0.1'), true); // 240.0.0.0/4
+assert.strictEqual(isBlockedAddress('64:ff9b::808:808'), false); // NAT64 of public 8.8.8.8
 
 (async () => {
   setLookup(async () => [{ address: '1.1.1.1', family: 4 }]);
@@ -30,6 +38,10 @@ assert.strictEqual(isBlockedAddress('8.8.8.8'), false);
   await assert.rejects(() => assertWakeUrl('https://bots.example/wake'));
   setLookup(async () => [{ address: '169.254.169.254', family: 4 }]);
   await assert.rejects(() => assertWakeUrl('https://metadata.example/wake'));
+  setLookup(async () => [{ address: '1.1.1.1', family: 4 }]);
+  const pinned = await require('../netlify/functions/lib/team/wake').resolvePinnedWake('https://bots.example/wake');
+  assert.strictEqual(pinned.address, '1.1.1.1');
+  assert.strictEqual(pinned.hostname, 'bots.example');
   console.log('team wake unit tests passed');
 })().catch((e) => {
   console.error(e);

@@ -3,6 +3,7 @@
 const crypto = require('crypto');
 const dns = require('dns').promises;
 const net = require('net');
+const { Agent } = require('undici');
 const P = require('./paths');
 const { writeAudit } = require('./audit');
 const { loadHuman, requireAdmin } = require('./access');
@@ -31,44 +32,78 @@ function inCidr4(ip, base, bits) {
   return (ipv4ToInt(ip) & mask) === (ipv4ToInt(base) & mask);
 }
 
-function mappedIpv4(ip) {
-  const lower = String(ip || '').toLowerCase();
-  const dotted = lower.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-  if (dotted) return dotted[1];
-  const hex = lower.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
-  if (!hex) return '';
-  const hi = parseInt(hex[1], 16);
-  const lo = parseInt(hex[2], 16);
+function ipv4FromHextets(hi, lo) {
   return `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
+}
+
+function expandIpv6(ip) {
+  let raw = String(ip || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  const zone = raw.indexOf('%');
+  if (zone >= 0) raw = raw.slice(0, zone);
+  const dotted = raw.match(/^(.*:)(\d+\.\d+\.\d+\.\d+)$/);
+  if (dotted) {
+    if (net.isIP(dotted[2]) !== 4) return null;
+    const n = ipv4ToInt(dotted[2]);
+    raw = `${dotted[1]}${((n >>> 16) & 0xffff).toString(16)}:${(n & 0xffff).toString(16)}`;
+  }
+  const halves = raw.split('::');
+  if (halves.length > 2) return null;
+  const head = halves[0] ? halves[0].split(':') : [];
+  const tail = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  if (head.some((part) => part === '') || tail.some((part) => part === '')) return null;
+  const missing = 8 - head.length - tail.length;
+  if (halves.length === 1 && missing !== 0) return null;
+  if (halves.length === 2 && missing < 0) return null;
+  const parts = halves.length === 2 ? [...head, ...Array(missing).fill('0'), ...tail] : head;
+  if (parts.length !== 8) return null;
+  const hextets = parts.map((part) => parseInt(part, 16));
+  if (hextets.some((n) => !Number.isInteger(n) || n < 0 || n > 0xffff)) return null;
+  return hextets;
+}
+
+function embeddedIpv4(hextets) {
+  const zero = (from, to) => hextets.slice(from, to).every((n) => n === 0);
+  // NAT64 64:ff9b::/96
+  if (hextets[0] === 0x64 && hextets[1] === 0xff9b && zero(2, 6)) return ipv4FromHextets(hextets[6], hextets[7]);
+  // IPv4-mapped ::ffff:0:0/96, including expanded 0:0:0:0:0:ffff:7f00:1
+  if (zero(0, 5) && hextets[5] === 0xffff) return ipv4FromHextets(hextets[6], hextets[7]);
+  // IPv4-translated ::ffff:0:0:0/96
+  if (zero(0, 4) && hextets[4] === 0xffff && hextets[5] === 0) return ipv4FromHextets(hextets[6], hextets[7]);
+  // IPv4-compatible ::/96, excluding :: and ::1
+  if (zero(0, 6) && !(hextets[6] === 0 && (hextets[7] === 0 || hextets[7] === 1))) {
+    return ipv4FromHextets(hextets[6], hextets[7]);
+  }
+  return '';
+}
+
+function isBlockedIpv4(ip) {
+  return inCidr4(ip, '0.0.0.0', 8)
+    || inCidr4(ip, '10.0.0.0', 8)
+    || inCidr4(ip, '100.64.0.0', 10)
+    || inCidr4(ip, '127.0.0.0', 8)
+    || inCidr4(ip, '169.254.0.0', 16)
+    || inCidr4(ip, '172.16.0.0', 12)
+    || inCidr4(ip, '192.168.0.0', 16)
+    || inCidr4(ip, '192.0.0.0', 24)
+    || inCidr4(ip, '198.18.0.0', 15)
+    || inCidr4(ip, '224.0.0.0', 4)
+    || inCidr4(ip, '240.0.0.0', 4);
 }
 
 function isBlockedAddress(address) {
   const raw = String(address || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
-  const mapped = mappedIpv4(raw);
-  const ip = mapped || raw;
-  if (net.isIP(ip) === 4) {
-    return inCidr4(ip, '0.0.0.0', 8)
-      || inCidr4(ip, '10.0.0.0', 8)
-      || inCidr4(ip, '100.64.0.0', 10)
-      || inCidr4(ip, '127.0.0.0', 8)
-      || inCidr4(ip, '169.254.0.0', 16)
-      || inCidr4(ip, '172.16.0.0', 12)
-      || inCidr4(ip, '192.168.0.0', 16)
-      || inCidr4(ip, '192.0.0.0', 24)
-      || inCidr4(ip, '198.18.0.0', 15)
-      || inCidr4(ip, '224.0.0.0', 4)
-      || ip === '255.255.255.255';
-  }
-  if (net.isIP(ip) === 6) {
-    if (ip === '::' || ip === '::1') return true;
-    const first = ip.split(':')[0];
-    const head = parseInt(first || '0', 16);
-    if ((head & 0xfe00) === 0xfc00) return true; // fc00::/7, includes fd00::/8
-    if ((head & 0xffc0) === 0xfe80) return true; // fe80::/10
-    if ((head & 0xff00) === 0xff00) return true; // multicast
-    return false;
-  }
-  return true;
+  if (net.isIP(raw) === 4) return isBlockedIpv4(raw);
+  const hextets = expandIpv6(raw);
+  if (!hextets) return true;
+  const embedded = embeddedIpv4(hextets);
+  if (embedded) return isBlockedIpv4(embedded);
+  if (hextets.every((n, i) => n === 0 || (i === 7 && n === 1))) return true; // :: and ::1
+  if ((hextets[0] & 0xfe00) === 0xfc00) return true; // fc00::/7
+  if ((hextets[0] & 0xffc0) === 0xfe80) return true; // fe80::/10
+  if ((hextets[0] & 0xffc0) === 0xfec0) return true; // fec0::/10
+  if (hextets[0] === 0x100 && hextets[1] === 0 && hextets[2] === 0 && hextets[3] === 0) return true; // 100::/64
+  if ((hextets[0] & 0xff00) === 0xff00) return true; // multicast
+  return false;
 }
 
 function hostnameOf(parsed) {
@@ -85,10 +120,10 @@ function assertPublicHostname(hostname) {
   }
 }
 
-async function assertResolvedPublic(hostname) {
+async function resolvePublicAddresses(hostname) {
   if (net.isIP(hostname)) {
     if (isBlockedAddress(hostname)) throw err(400, 'BAD_REQUEST', 'Wake URL host is not allowed');
-    return;
+    return [{ address: hostname, family: net.isIP(hostname) }];
   }
   let records;
   try {
@@ -98,13 +133,21 @@ async function assertResolvedPublic(hostname) {
   }
   const list = Array.isArray(records) ? records : [records];
   if (!list.length) throw err(400, 'BAD_REQUEST', 'Wake URL host could not be resolved');
+  const out = [];
   for (const row of list) {
     const address = typeof row === 'string' ? row : row.address;
     if (isBlockedAddress(address)) throw err(400, 'BAD_REQUEST', 'Wake URL host is not allowed');
+    out.push({ address, family: net.isIP(address) || (row && row.family) || 4 });
   }
+  return out;
 }
 
 async function assertWakeUrl(url) {
+  const pinned = await resolvePinnedWake(url);
+  return pinned.url;
+}
+
+async function resolvePinnedWake(url) {
   let parsed;
   try { parsed = new URL(String(url || '')); } catch (e) {
     throw err(400, 'BAD_REQUEST', 'Wake URL must be an absolute URL');
@@ -113,8 +156,19 @@ async function assertWakeUrl(url) {
   if (parsed.username || parsed.password) throw err(400, 'BAD_REQUEST', 'Wake URL must not include credentials');
   const hostname = hostnameOf(parsed);
   assertPublicHostname(hostname);
-  await assertResolvedPublic(hostname);
-  return parsed.toString();
+  const addresses = await resolvePublicAddresses(hostname);
+  return { url: parsed.toString(), hostname, address: addresses[0].address, family: addresses[0].family };
+}
+
+function pinnedDispatcher(hostname, address, family) {
+  return new Agent({
+    connect: {
+      servername: hostname,
+      lookup(_host, _opts, callback) {
+        callback(null, address, family);
+      },
+    },
+  });
 }
 
 function signBody(secret, body, timestamp) {
@@ -131,23 +185,29 @@ async function loadSecret(db, botId, nowMs = Date.now()) {
 }
 
 async function postOnce(url, secret, payload) {
-  const safeUrl = await assertWakeUrl(url);
+  const pinned = await resolvePinnedWake(url);
   const body = JSON.stringify(payload);
   const timestamp = String(Date.now());
   const signature = signBody(secret, body, timestamp);
-  const res = await fetch(safeUrl, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-ClingNote-Timestamp': timestamp,
-      'X-ClingNote-Signature': `sha256=${signature}`,
-    },
-    body,
-    redirect: 'error',
-    signal: AbortSignal.timeout(WAKE_TIMEOUT_MS),
-  });
-  if (!res.ok) throw new Error(`wake HTTP ${res.status}`);
-  return true;
+  const dispatcher = pinnedDispatcher(pinned.hostname, pinned.address, pinned.family);
+  try {
+    const res = await fetch(pinned.url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-ClingNote-Timestamp': timestamp,
+        'X-ClingNote-Signature': `sha256=${signature}`,
+      },
+      body,
+      redirect: 'error',
+      dispatcher,
+      signal: AbortSignal.timeout(WAKE_TIMEOUT_MS),
+    });
+    if (!res.ok) throw new Error(`wake HTTP ${res.status}`);
+    return true;
+  } finally {
+    await dispatcher.close();
+  }
 }
 
 async function deliverWithRetry(url, secret, payload) {
@@ -308,6 +368,6 @@ async function retryPending(db, nowMs = Date.now()) {
 
 module.exports = {
   RETRY_DELAYS_MS, MAX_WAKE_ATTEMPTS, WAKE_TIMEOUT_MS,
-  assertWakeUrl, isBlockedAddress, setLookup, signBody, claimLink, notifyAssignment,
+  assertWakeUrl, isBlockedAddress, setLookup, signBody, claimLink, notifyAssignment, resolvePinnedWake,
   setWakeUrl, testWake, retryPending,
 };
