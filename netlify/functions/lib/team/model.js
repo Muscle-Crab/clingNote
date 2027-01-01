@@ -62,7 +62,7 @@ async function addBotMember(db, { workspaceId, botId, ownerUid, displayName, acc
   batch.set(db.doc(P.member(workspaceId, botId)), {
     type: 'bot', uid: null, ownerUid, handle: `${String(displayName || botId).toLowerCase()}-owner`,
     displayName: displayName || botId, icon: null, platform: 'grok-bot', accountId, role, isLead: !!isLead,
-    roleCard: roleCard || emptyRoleCard(), projectGrants: [], scopesCeiling: [], status: 'active',
+    roleCard: roleCard || emptyRoleCard(), projectGrants: [], scopes: ['work', 'review'], scopesCeiling: ['work', 'review'], status: 'active',
     avatarShape: look.avatarShape, avatarColor: look.avatarColor,
     createdAt: now, updatedAt: now, version: 1,
   });

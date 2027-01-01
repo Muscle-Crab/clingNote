@@ -22,9 +22,17 @@
             <button type="button" class="tm-mini" :data-test="'bot-play-' + bot.id" :disabled="busy || demo" @click="play(bot.id)">Play</button>
             <button type="button" class="tm-mini" :data-test="'bot-pause-' + bot.id" :disabled="busy || demo" @click="pause(bot.id)">Pause</button>
             <button type="button" class="tm-mini" :data-test="'bot-stop-' + bot.id" :disabled="busy || demo" @click="stop(bot.id)">Stop</button>
+            <button v-if="isOwner" type="button" class="tm-mini" :data-test="'bot-key-' + bot.id" :disabled="busy || demo" @click="issueBotKey(bot.id)">Key</button>
+            <button v-if="isOwner" type="button" class="tm-mini" :data-test="'bot-rotate-' + bot.id" :disabled="busy || demo" @click="rotateBotKey(bot.id)">Rotate</button>
+            <button v-if="isOwner" type="button" class="tm-mini" :data-test="'bot-revoke-' + bot.id" :disabled="busy || demo" @click="revokeBotKey(bot.id)">Revoke</button>
+          </span>
+          <span v-if="isOwner" class="tm-scopes">
+            <label><input type="checkbox" :checked="hasScope(bot.member, 'work')" :data-test="'bot-scope-work-' + bot.id" :disabled="busy || demo" @change="toggleScope(bot, 'work', $event.target.checked)" /> work</label>
+            <label><input type="checkbox" :checked="hasScope(bot.member, 'review')" :data-test="'bot-scope-review-' + bot.id" :disabled="busy || demo" @change="toggleScope(bot, 'review', $event.target.checked)" /> review</label>
           </span>
         </div>
       </div>
+      <p v-if="issuedKey" class="tm-key" data-test="team-issued-key">New key {{ issuedKey.prefix }}… shown once: {{ issuedKey.token }}</p>
       <p class="tm-muted" data-test="team-dashboard">Open {{ (board.dashboard && board.dashboard.open) || 0 }} · Review {{ (board.dashboard && board.dashboard.review) || 0 }} · Blocked {{ (board.dashboard && board.dashboard.blocked) || 0 }}</p>
       <div class="tm-tools">
         <button type="button" class="tm-btn" data-test="team-new" :disabled="busy" @click="creating = true">New ticket</button>
@@ -195,11 +203,14 @@ const columns = [
   { id: 'done', label: 'Done' },
 ];
 
+const issuedKey = ref(null);
+const isOwner = computed(() => board.value.me && (board.value.me.role === 'owner' || board.value.me.role === 'admin'));
 const botRows = computed(() => (board.value.members || []).filter((m) => m.type === 'bot').map((m) => {
   const st = (board.value.bots || []).find((b) => b.id === m.id) || {};
   const stateLabel = st.paused ? 'Paused' : (st.state || 'idle');
   return { id: m.id, name: m.verifiedName || m.displayName, icon: m.icon || '🤖', stateLabel, member: m };
 }));
+const hasScope = (member, scope) => ((member && (member.scopesCeiling || member.scopes)) || ['work', 'review']).includes(scope);
 const prHref = (pr) => {
   const repo = pr && pr.repo;
   const n = Number(pr && pr.number);
@@ -294,6 +305,14 @@ const sendChat = () => run(async () => {
 const play = (botId) => run(() => teamApi('setBotPaused', { workspaceId: workspaceId.value, botId, paused: false }));
 const pause = (botId) => run(() => teamApi('setBotPaused', { workspaceId: workspaceId.value, botId, paused: true }));
 const stop = (botId) => run(() => teamApi('stopBot', { workspaceId: workspaceId.value, botId }));
+const issueBotKey = (botId) => run(async () => { issuedKey.value = await teamApi('issueKey', { workspaceId: workspaceId.value, botId }); });
+const rotateBotKey = (botId) => run(async () => { issuedKey.value = await teamApi('rotateKey', { workspaceId: workspaceId.value, botId }); });
+const revokeBotKey = (botId) => run(async () => { issuedKey.value = null; await teamApi('revokeKeys', { workspaceId: workspaceId.value, botId }); });
+const toggleScope = (bot, scope, on) => run(async () => {
+  const current = new Set((bot.member.scopesCeiling || bot.member.scopes || ['work', 'review']));
+  if (on) current.add(scope); else current.delete(scope);
+  await teamApi('setBotScopes', { workspaceId: workspaceId.value, botId: bot.id, scopes: [...current] });
+});
 const open = async (t) => {
   selected.value = t;
   selectedPr.value = t.pr || null;
@@ -374,7 +393,9 @@ onMounted(() => {
 .tm :deep(.chip--purple) { background: #2A2444; color: #D8CCF6; border-color: #8B6AD6; }
 .tm :deep(.chip--pink) { background: #3A2430; color: #F6C6DA; border-color: #E07AA8; }
 .tm-bot-state { color: #8791A5; font-size: 12px; flex: 1; }
-.tm-bot-acts { display: flex; gap: 4px; }
+.tm-bot-acts { display: flex; gap: 4px; flex-wrap: wrap; }
+.tm-scopes { display: flex; gap: 8px; font-size: 12px; color: #A9B4CC; }
+.tm-key { font-size: 12px; color: #FBBF24; word-break: break-all; }
 .tm-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
 .tm-filter { font-size: 12px; color: #8791A5; display: flex; align-items: center; gap: 6px; }
 .tm-filter select, .tm-filter input, .tm-panel input, .tm-panel textarea, .tm-panel select { background: #0C1630; color: #E6E9EF; border: 1px solid #1A2846; border-radius: 8px; min-height: 36px; padding: 6px 8px; }

@@ -11,6 +11,7 @@ for (const label of ['Backlog', 'Ready', 'In progress', 'In review', 'Done']) {
 }
 assert.ok(view.includes('Blocked'));
 assert.ok(view.includes('Play') && view.includes('Pause') && view.includes('Stop'));
+assert.ok(view.includes('Rotate') && view.includes('Revoke') && view.includes('setBotScopes'));
 assert.ok(view.includes('Approve') && view.includes('Request changes'));
 assert.ok(view.includes('data-test="team-board"'));
 assert.ok(view.includes('data-test="personal-photo"'));
