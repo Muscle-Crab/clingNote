@@ -96,6 +96,7 @@ async function linkPullRequest(db, { workspaceId, actor, ticketId, pr, nowMs = D
   const prId = `${String(pr.repo).replace('/', '_')}#${pr.number}`;
   const existing = await db.doc(P.pr(workspaceId, prId)).get();
   if (existing.exists) await assertPrTicketAccess(db, workspaceId, existing.data(), actor);
+  const previousTicketId = existing.exists ? existing.data().ticketId : null;
   const record = {
     ticketId, repo: pr.repo, number: Number(pr.number), url,
     title: pr.title || '', state: pr.state || 'open', reviewStatus: pr.reviewStatus || 'pending',
@@ -103,6 +104,13 @@ async function linkPullRequest(db, { workspaceId, actor, ticketId, pr, nowMs = D
     mergeApprovedBy: null, updatedAt: new Date(nowMs), createdAt: new Date(nowMs),
   };
   await db.doc(P.pr(workspaceId, prId)).set(record, { merge: true });
+  if (previousTicketId && previousTicketId !== ticketId) {
+    const previousRef = db.doc(P.ticket(workspaceId, previousTicketId));
+    const previousSnap = await previousRef.get();
+    if (previousSnap.exists && previousSnap.data().currentPrId === prId) {
+      await previousRef.set({ currentPrId: null, updatedAt: new Date(nowMs) }, { merge: true });
+    }
+  }
   await db.doc(P.ticket(workspaceId, ticketId)).set({ currentPrId: prId, updatedAt: new Date(nowMs) }, { merge: true });
   await writeAudit(db, {
     workspaceId, actorType: actor.type, actorId: actor.id, actorName: actor.name,
@@ -156,7 +164,10 @@ async function approveMerge(db, { workspaceId, uid, name, prId, nowMs = Date.now
   if (!snap.exists) throw err(404, 'NOT_FOUND', 'PR link not found');
   await assertPrTicketAccess(db, workspaceId, snap.data(), { type: 'human', id: uid });
   await ref.set({ mergeApprovedBy: uid, mergeApprovedAt: new Date(nowMs), updatedAt: new Date(nowMs) }, { merge: true });
-  await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: 'pr.merge_ok', detail: { prId }, nowMs });
+  await writeAudit(db, {
+    workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName,
+    action: 'pr.merge_ok', ticketId: snap.data().ticketId || null, detail: { prId }, nowMs,
+  });
   return { ok: true, merged: false, reason: 'Merge stays on GitHub until Dalton asks for it' };
 }
 

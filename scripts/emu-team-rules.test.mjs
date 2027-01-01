@@ -2,7 +2,7 @@
 // cross-workspace isolation, single-active-claim, lease expiry, balancing.
 // Run: npm run test:team   (Firestore emulator, demo project only)
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
-import { doc, getDoc, setDoc, collection, getDocs } from 'firebase/firestore';
+import { doc, getDoc, setDoc, collection, getDocs, query, where } from 'firebase/firestore';
 import fs from 'fs';
 import { createRequire } from 'module';
 
@@ -80,7 +80,7 @@ await step('member reads workspace, members, tickets, botStatus, pools', async (
   await assertSucceeds(getDoc(doc(ownerDb, 'botWorkspaces', WS)));
   await assertSucceeds(getDoc(doc(memberDb, 'botWorkspaces', WS)));
   await assertSucceeds(getDocs(collection(memberDb, 'botWorkspaces', WS, 'members')));
-  await assertSucceeds(getDocs(collection(memberDb, 'botWorkspaces', WS, 'tickets')));
+  await assertSucceeds(getDoc(doc(memberDb, 'botWorkspaces', WS, 'tickets', 't1')));
   await assertSucceeds(getDoc(doc(memberDb, 'botWorkspaces', WS, 'botStatus', 'bot_crabby')));
   await assertSucceeds(getDoc(doc(memberDb, 'botWorkspaces', WS, 'pools', 'acct-a')));
   await assertSucceeds(getDoc(doc(ownerDb, 'botUserWorkspaces', OWNER, 'workspaces', WS)));
@@ -183,6 +183,31 @@ await step('personal tickets and imports are readable only by their owner', asyn
   await assertFails(getDoc(doc(memberDb, 'botWorkspaces', WS, 'leases', 'lease-personal')));
   await assertFails(getDoc(doc(memberDb, 'botWorkspaces', WS, 'audit', 'audit-personal')));
   await assertSucceeds(getDoc(doc(ownerDb, 'botWorkspaces', WS, 'leases', 'lease-personal')));
+  await assertSucceeds(getDoc(doc(ownerDb, 'botWorkspaces', WS, 'audit', 'audit-personal')));
+});
+
+await step('client list queries cannot read personal tickets, leases, audit, prs, or related collections', async () => {
+  const memberTickets = collection(memberDb, 'botWorkspaces', WS, 'tickets');
+  await assertFails(getDocs(memberTickets));
+  await assertFails(getDocs(query(memberTickets, where('labels', 'array-contains', 'personal'))));
+  await assertFails(getDocs(collection(memberDb, 'botWorkspaces', WS, 'tickets', 'p-owner', 'handoffs')));
+  await assertFails(getDocs(query(collection(memberDb, 'botWorkspaces', WS, 'tickets', 't1', 'handoffs'))));
+  await assertFails(getDocs(collection(memberDb, 'botWorkspaces', WS, 'leases')));
+  await assertFails(getDocs(query(collection(memberDb, 'botWorkspaces', WS, 'leases'), where('ticketId', '==', 'p-owner'))));
+  await assertFails(getDocs(collection(memberDb, 'botWorkspaces', WS, 'audit')));
+  await assertFails(getDocs(query(collection(memberDb, 'botWorkspaces', WS, 'audit'), where('ticketId', '==', 'p-owner'))));
+  await assertFails(getDocs(collection(memberDb, 'botWorkspaces', WS, 'prs')));
+  await assertFails(getDocs(query(collection(memberDb, 'botWorkspaces', WS, 'prs'), where('ticketId', '==', 'p-owner'))));
+  await assertFails(getDocs(collection(memberDb, 'botWorkspaces', WS, 'imports')));
+  await assertFails(getDocs(query(collection(memberDb, 'botWorkspaces', WS, 'imports'), where('uid', '==', MEMBER))));
+  await assertFails(getDocs(collection(memberDb, 'botWorkspaces', WS, 'channels')));
+  await assertFails(getDocs(query(collection(memberDb, 'botWorkspaces', WS, 'channels'), where('ticketId', '==', 'p-owner'))));
+  await assertFails(getDocs(collection(memberDb, 'botWorkspaces', WS, 'channels', 'ticket_p-owner', 'messages')));
+  await assertFails(getDocs(collection(memberDb, 'botWorkspaces', WS, 'channels', 'ticket_t1', 'messages')));
+  await assertSucceeds(getDocs(collection(memberDb, 'botWorkspaces', WS, 'members')));
+  await assertSucceeds(getDocs(collection(memberDb, 'botWorkspaces', WS, 'projects')));
+  await assertSucceeds(getDocs(collection(memberDb, 'botWorkspaces', WS, 'botStatus')));
+  await assertSucceeds(getDocs(collection(memberDb, 'botWorkspaces', WS, 'pools')));
 });
 
 await step('personal ClingNote collections stay owner-only and untouched by Team rules', async () => {
