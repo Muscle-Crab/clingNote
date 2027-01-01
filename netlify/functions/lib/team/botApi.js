@@ -12,6 +12,7 @@ const { canAccessTicket, loadAccessibleTicket } = require('./access');
 const { ceilingForBot, expandScopes } = require('./scopes');
 const { deliverOutbox } = require('./notifySend');
 const jira = require('./jira');
+const review = require('./review');
 
 async function maybeDeliver(db) {
   try { await deliverOutbox(db); } catch (e) { /* delivery stays best-effort and gated */ }
@@ -167,6 +168,7 @@ async function updateTicket(db, auth, { ticketId, leaseId, attempt, fencingToken
   const allowed = ['description', 'goal', 'acceptanceCriteria', 'outOfScope', 'stopIf', 'proofRequired'];
   const next = { updatedAt: new Date(nowMs), version: (snap.data().version || 1) + 1 };
   allowed.forEach((k) => { if (Object.prototype.hasOwnProperty.call(patch || {}, k)) next[k] = patch[k]; });
+  if (patch && patch.status === 'done') throw err(403, 'REVIEW_REQUIRED', 'A different bot must approve review before Done');
   if (patch && patch.status === 'in_review') {
     const ws = await db.doc(P.workspace(auth.workspaceId)).get();
     const cap = (ws.exists && (ws.data().reviewWipLimit || DEFAULTS.reviewWipLimit)) || DEFAULTS.reviewWipLimit;
@@ -256,6 +258,34 @@ async function route(db, auth, { method, path, query, body, headers, nowMs = Dat
   if (method === 'POST' && p === '/tickets') return createTicket(db, auth, { fields: (body && body.fields) || body || {}, nowMs });
   const stuck = /^\/tickets\/([^/]+)\/stuck$/.exec(p);
   if (method === 'POST' && stuck) return flagStuck(db, auth, { ticketId: stuck[1], reason: body && body.reason, nowMs });
+  const submit = /^\/tickets\/([^/]+)\/submit-review$/.exec(p);
+  if (method === 'POST' && submit) {
+    requireScope(auth.scopes, 'tickets:write');
+    return review.submitForReview(db, {
+      workspaceId: auth.workspaceId, botId: auth.botId, ticketId: submit[1],
+      leaseId, attempt, fencingToken, note: body && (body.handoff || body.note), testResults: body && body.testResults, nowMs,
+    });
+  }
+  const tests = /^\/tickets\/([^/]+)\/test-results$/.exec(p);
+  if (method === 'POST' && tests) {
+    requireScope(auth.scopes, 'reviews:write');
+    return review.recordTestResults(db, { workspaceId: auth.workspaceId, botId: auth.botId, ticketId: tests[1], results: body || {}, nowMs });
+  }
+  const approve = /^\/tickets\/([^/]+)\/approve-review$/.exec(p);
+  if (method === 'POST' && approve) {
+    requireScope(auth.scopes, 'reviews:write');
+    return review.approveReview(db, { workspaceId: auth.workspaceId, botId: auth.botId, ticketId: approve[1], nowMs });
+  }
+  const changes = /^\/tickets\/([^/]+)\/request-changes$/.exec(p);
+  if (method === 'POST' && changes) {
+    requireScope(auth.scopes, 'reviews:write');
+    return review.requestReviewChanges(db, { workspaceId: auth.workspaceId, botId: auth.botId, ticketId: changes[1], reason: body && body.reason, nowMs });
+  }
+  const reviewsGet = /^\/tickets\/([^/]+)\/reviews$/.exec(p);
+  if (method === 'GET' && reviewsGet) {
+    requireScope(auth.scopes, 'tickets:read');
+    return review.listReviews(db, { workspaceId: auth.workspaceId, ticketId: reviewsGet[1], caller: { type: 'bot', id: auth.botId } });
+  }
   const link = /^\/tickets\/([^/]+)\/pr$/.exec(p);
   if (method === 'POST' && link) {
     requireScope(auth.scopes, 'prs:write');

@@ -287,6 +287,9 @@ async function assignTicket(db, { workspaceId, uid, name, ticketId, botId, nowMs
 async function approveTicket(db, { workspaceId, uid, name, ticketId, nowMs = Date.now() }) {
   const member = await loadHuman(db, workspaceId, uid);
   requireAdmin(member);
+  const snap = await loadHumanTicket(db, workspaceId, ticketId, uid);
+  const ticket = snap.data();
+  if (!ticket.testResults || !ticket.testResults.summary) throw err(409, 'TEST_RESULTS_REQUIRED', 'Test results are required');
   return moveTicket(db, { workspaceId, uid, name, ticketId, status: 'done', nowMs });
 }
 

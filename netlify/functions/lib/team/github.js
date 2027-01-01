@@ -100,6 +100,7 @@ async function linkPullRequest(db, { workspaceId, actor, ticketId, pr, nowMs = D
   const record = {
     ticketId, repo: pr.repo, number: Number(pr.number), url,
     title: pr.title || '', state: pr.state || 'open', reviewStatus: pr.reviewStatus || 'pending',
+    headSha: pr.headSha || pr.sha || null,
     merged: false, risky: !!pr.risky, riskReasons: pr.riskReasons || [],
     mergeApprovedBy: null, updatedAt: new Date(nowMs), createdAt: new Date(nowMs),
   };
@@ -148,11 +149,16 @@ async function syncPullRequest(db, { workspaceId, prId, snapshot, botId = null, 
     state: verified ? (verified.state || current.state) : current.state,
     reviewStatus: (snapshot && snapshot.reviewStatus) || current.reviewStatus,
     merged: verified ? !!verified.merged : !!current.merged,
+    headSha: (verified && verified.head && verified.head.sha) || (snapshot && (snapshot.headSha || snapshot.sha)) || current.headSha || null,
     risky: risk.risky,
     riskReasons: risk.reasons,
     updatedAt: new Date(nowMs),
   };
   await ref.set(next, { merge: true });
+  if (current.ticketId && next.headSha) {
+    const review = require('./review');
+    await review.invalidateIfShaChanged(db, { workspaceId, ticketId: current.ticketId, headSha: next.headSha, nowMs });
+  }
   return { prId, ...current, ...next };
 }
 
@@ -183,7 +189,7 @@ async function requestMerge(db, { workspaceId, prId }) {
   const snap = await db.doc(P.pr(workspaceId, prId)).get();
   if (!snap.exists) throw err(404, 'NOT_FOUND', 'PR link not found');
   const ws = await db.doc(P.workspace(workspaceId)).get();
-  const policy = (ws.exists && ws.data().settings && ws.data().settings.mergeApproval) || 'risky-only';
+  const policy = (ws.exists && ws.data().settings && ws.data().settings.mergeApproval) || 'always';
   const gate = canMerge(snap.data(), policy);
   if (!gate.ok) throw err(409, 'MERGE_BLOCKED', gate.reason);
   if (process.env.TEAM_ALLOW_MERGE !== '1') {

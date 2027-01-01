@@ -108,6 +108,9 @@ await step('review cap and approvals', async () => {
   await dispatch(db, owner, { action: 'setBotPaused', workspaceId: globalThis.__ws, botId: 'bot_crabby', paused: false });
   await dispatch(db, owner, { action: 'assignTicket', workspaceId: globalThis.__ws, ticketId: globalThis.__ticket, botId: 'bot_crabby' });
   await dispatch(db, owner, { action: 'moveTicket', workspaceId: globalThis.__ws, ticketId: globalThis.__ticket, status: 'in_review' });
+  await db.doc(`botWorkspaces/${globalThis.__ws}/tickets/${globalThis.__ticket}`).set({
+    testResults: { summary: 'Owner recorded tests', passed: true, reviewRound: 0 },
+  }, { merge: true });
   await dispatch(db, owner, { action: 'approveTicket', workspaceId: globalThis.__ws, ticketId: globalThis.__ticket });
   const board = await dispatch(db, owner, { action: 'board', workspaceId: globalThis.__ws });
   const ticket = board.tickets.find((t) => t.id === globalThis.__ticket);
