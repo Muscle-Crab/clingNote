@@ -7,6 +7,17 @@ const { writeAudit } = require('./audit');
 
 const err = (status, code, message) => Object.assign(new Error(message), { status, code });
 const DEFAULT_LOCK = { enabled: false, morningTime: '07:00', timeZone: 'America/New_York', emergencyWaitSec: 30 };
+const EMERGENCY_START_TTL_MS = 2 * 60 * 1000;
+
+async function clearEmergencyStart(db, uid, nowMs = Date.now()) {
+  await db.doc(`botTaskLocks/${uid}`).set({
+    uid, emergencyRequestedAt: null, updatedAt: new Date(nowMs),
+  }, { merge: true });
+}
+
+function pendingEmergencyFresh(started, nowMs) {
+  return !!started && nowMs >= started && (nowMs - started) <= EMERGENCY_START_TTL_MS;
+}
 
 const lockSettings = (ws) => ({ ...DEFAULT_LOCK, ...((ws && ws.taskLock) || {}) });
 
@@ -73,8 +84,15 @@ async function setTaskLock(db, { workspaceId, uid, name, enabled, morningTime, n
   if (typeof enabled === 'boolean') next.enabled = enabled;
   if (morningTime && /^\d{2}:\d{2}$/.test(morningTime)) next.morningTime = morningTime;
   await wsRef.set({ taskLock: next, updatedAt: new Date(nowMs) }, { merge: true });
+  await clearEmergencyStart(db, uid, nowMs);
   await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: 'tasklock.settings', nowMs });
   return taskLockStatus(db, { workspaceId, uid, nowMs });
+}
+
+async function noteLockAppsChanged(db, { workspaceId, uid, nowMs = Date.now() }) {
+  await loadHuman(db, workspaceId, uid);
+  await clearEmergencyStart(db, uid, nowMs);
+  return { ok: true };
 }
 
 async function completePersonal(db, { workspaceId, uid, name, ticketId, nowMs = Date.now() }) {
@@ -107,7 +125,7 @@ async function emergencyUnlock(db, { workspaceId, uid, nowMs = Date.now() }) {
   const ref = db.doc(`botTaskLocks/${uid}`);
   const stateSnap = await ref.get();
   const started = stateSnap.exists ? Number(stateSnap.data().emergencyRequestedAt) || 0 : 0;
-  if (!started) {
+  if (!pendingEmergencyFresh(started, nowMs)) {
     await ref.set({ uid, workspaceId, emergencyRequestedAt: nowMs, updatedAt: new Date(nowMs) }, { merge: true });
     throw err(409, 'WAIT_REQUIRED', 'Wait before emergency unlock');
   }
@@ -137,6 +155,7 @@ async function rolloverMustDos(db, workspaceId, nowMs = Date.now()) {
 }
 
 module.exports = {
-  DEFAULT_LOCK, lockSettings, isMustDo, shouldLock, morningReached,
-  taskLockStatus, setTaskLock, completePersonal, emergencyUnlock, rolloverMustDos,
+  DEFAULT_LOCK, EMERGENCY_START_TTL_MS, lockSettings, isMustDo, shouldLock, morningReached,
+  taskLockStatus, setTaskLock, noteLockAppsChanged, completePersonal, emergencyUnlock, rolloverMustDos,
+  clearEmergencyStart, pendingEmergencyFresh,
 };
