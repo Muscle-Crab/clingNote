@@ -188,18 +188,7 @@ async function updateTicket(db, { workspaceId, uid, name, ticketId, patch, nowMs
   }
   if (next.title) next.title = clip(next.title, 140);
   if (patch.requirementsBump) next.requirementsVersion = (snap.data().requirementsVersion || 1) + 1;
-  if (Object.prototype.hasOwnProperty.call(patch, 'childIds') && !(snap.data().labels || []).includes('personal')) {
-    const kept = [];
-    for (const childId of next.childIds || []) {
-      const child = await db.doc(P.ticket(workspaceId, childId)).get();
-      if (child.exists && !(child.data().labels || []).includes('personal')) kept.push(childId);
-    }
-    next.childIds = kept;
-  }
-  await ref.set(next, { merge: true });
-  if (Object.prototype.hasOwnProperty.call(patch, 'labels') && (next.labels || []).includes('personal') && snap.data().parentId) {
-    await jira.unlinkChildFromParent(db, workspaceId, snap.data().parentId, ticketId);
-  }
+  await jira.syncTicketLinks(db, { workspaceId, ticketId, uid, patch, fields: next, nowMs });
   await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: 'ticket.update', ticketId, nowMs });
   return { ok: true };
 }

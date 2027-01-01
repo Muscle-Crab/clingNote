@@ -295,6 +295,29 @@ await step('direct ticket reads do not expose personal child ids on a public par
     throw new Error('direct parent read still listed a personal child id');
   }
   await assertFails(getDoc(doc(memberDb, 'botWorkspaces', WS, 'tickets', 'child-soon-personal')));
+
+  await db.doc(`botWorkspaces/${WS}/tickets/parent-old`).set({
+    title: 'Old parent', labels: [], reporterId: OWNER, status: 'ready', childIds: ['child-moved'],
+  });
+  await db.doc(`botWorkspaces/${WS}/tickets/parent-new`).set({
+    title: 'New parent', labels: [], reporterId: OWNER, status: 'ready', childIds: [],
+  });
+  await db.doc(`botWorkspaces/${WS}/tickets/child-moved`).set({
+    title: 'Moved child', labels: [], reporterId: OWNER, status: 'ready', parentId: 'parent-old',
+  });
+  await jira.syncTicketLinks(db, {
+    workspaceId: WS, ticketId: 'child-moved', uid: OWNER,
+    patch: { parentId: 'parent-new' }, fields: { parentId: 'parent-new', updatedAt: new Date(), version: 2 },
+  });
+  await db.doc(`botWorkspaces/${WS}/tickets/child-moved`).set({ labels: ['personal'], assigneeHumanUid: OWNER }, { merge: true });
+  await jira.syncTicketLinks(db, {
+    workspaceId: WS, ticketId: 'child-moved', uid: OWNER,
+    patch: { labels: ['personal'] }, fields: { labels: ['personal'], updatedAt: new Date(), version: 3 },
+  });
+  const oldParent = await assertSucceeds(getDoc(doc(memberDb, 'botWorkspaces', WS, 'tickets', 'parent-old')));
+  if ((oldParent.data().childIds || []).includes('child-moved')) {
+    throw new Error('direct read of the old parent still listed the moved child');
+  }
 });
 
 await env.cleanup();

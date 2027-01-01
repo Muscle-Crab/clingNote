@@ -169,6 +169,37 @@ await step('create ignores unchecked childIds and reads hide personal children',
   if ((got.ticket.childIds || []).includes(child.ticketId)) throw new Error('bot get returned a personal child id');
 });
 
+await step('changing a parent keeps both child lists in sync', async () => {
+  const first = await dispatch(db, owner, { action: 'createTicket', workspaceId, fields: { title: 'First parent', status: 'ready' } });
+  const second = await dispatch(db, owner, { action: 'createTicket', workspaceId, fields: { title: 'Second parent', status: 'ready' } });
+  const child = await dispatch(db, owner, { action: 'createTicket', workspaceId, fields: { title: 'Movable child', status: 'ready', parentId: first.ticketId } });
+  await dispatch(db, owner, { action: 'updateTicket', workspaceId, ticketId: child.ticketId, patch: { parentId: second.ticketId } });
+  const oldParent = (await db.doc(`botWorkspaces/${workspaceId}/tickets/${first.ticketId}`).get()).data();
+  const newParent = (await db.doc(`botWorkspaces/${workspaceId}/tickets/${second.ticketId}`).get()).data();
+  const moved = (await db.doc(`botWorkspaces/${workspaceId}/tickets/${child.ticketId}`).get()).data();
+  if ((oldParent.childIds || []).includes(child.ticketId)) throw new Error('old parent still lists the moved child');
+  if (!(newParent.childIds || []).includes(child.ticketId) || moved.parentId !== second.ticketId) throw new Error('new parent was not linked');
+  await dispatch(db, owner, { action: 'updateTicket', workspaceId, ticketId: first.ticketId, patch: { childIds: [child.ticketId] } });
+  const attached = (await db.doc(`botWorkspaces/${workspaceId}/tickets/${child.ticketId}`).get()).data();
+  const secondAfter = (await db.doc(`botWorkspaces/${workspaceId}/tickets/${second.ticketId}`).get()).data();
+  if (attached.parentId !== first.ticketId) throw new Error('childIds attach did not set a single parent');
+  if ((secondAfter.childIds || []).includes(child.ticketId)) throw new Error('previous parent still lists a reattached child');
+  await dispatch(db, owner, { action: 'updateTicket', workspaceId, ticketId: child.ticketId, patch: { labels: ['personal'] } });
+  const firstAfter = (await db.doc(`botWorkspaces/${workspaceId}/tickets/${first.ticketId}`).get()).data();
+  if ((firstAfter.childIds || []).includes(child.ticketId)) throw new Error('personal child id stayed on the parent after a move');
+});
+
+await step('making a personal parent public strips personal child ids', async () => {
+  const parent = await dispatch(db, owner, { action: 'createPersonal', workspaceId, fields: { title: 'Private parent', assignee: 'me' } });
+  const child = await dispatch(db, owner, { action: 'createPersonal', workspaceId, fields: { title: 'Private child', assignee: 'me' } });
+  await db.doc(`botWorkspaces/${workspaceId}/tickets/${parent.ticketId}`).set({ childIds: [child.ticketId] }, { merge: true });
+  await db.doc(`botWorkspaces/${workspaceId}/tickets/${child.ticketId}`).set({ parentId: parent.ticketId }, { merge: true });
+  await dispatch(db, owner, { action: 'updateTicket', workspaceId, ticketId: parent.ticketId, patch: { labels: [] } });
+  const stored = (await db.doc(`botWorkspaces/${workspaceId}/tickets/${parent.ticketId}`).get()).data();
+  if ((stored.labels || []).includes('personal')) throw new Error('parent stayed personal');
+  if ((stored.childIds || []).includes(child.ticketId)) throw new Error('public parent still lists a personal child id');
+});
+
 await step('owner dashboard counts stay off personal tickets the caller cannot see', async () => {
   await dispatch(db, owner, { action: 'createPersonal', workspaceId, fields: { title: 'Private', assignee: 'me' } });
   const dash = await dispatch(db, owner, { action: 'ownerDashboard', workspaceId });
