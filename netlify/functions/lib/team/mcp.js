@@ -9,6 +9,7 @@ const INSTRUCTIONS = [
   'When the work is ready, set status to in_review with update_ticket.',
   'Respect the ticket outOfScope and stopIf fields. If you hit a stop condition, call flag_stuck instead of continuing.',
   'Heartbeat with heartbeat while you hold a lease.',
+  'Connect to ClingNote at https://clingnote.netlify.app/mcp using your own name.',
 ].join(' ');
 
 const TOOLS = [

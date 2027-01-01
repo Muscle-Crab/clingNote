@@ -40,6 +40,9 @@ assert.ok(view.includes('data-test="team-trusted-account"') && view.includes('ad
 assert.ok(view.includes('Test wake') && view.includes('setWakeUrl'));
 assert.ok(fs.readFileSync(new URL('../docs/bots/SKILL.md', import.meta.url), 'utf8').includes('claim_next'));
 assert.ok(fs.readFileSync(new URL('../docs/bots/CONNECT.md', import.meta.url), 'utf8').includes('/oauth/authorize'));
+assert.ok(fs.readFileSync(new URL('../docs/bots/CONNECT.md', import.meta.url), 'utf8').includes('Connect to ClingNote at https://clingnote.netlify.app/mcp using your own name.'));
+assert.ok(fs.readFileSync(new URL('../docs/bots/SKILL.md', import.meta.url), 'utf8').includes('Connect to ClingNote at https://clingnote.netlify.app/mcp using your own name.'));
+assert.ok(fs.readFileSync(new URL('../netlify/functions/lib/team/mcp.js', import.meta.url), 'utf8').includes('Connect to ClingNote at https://clingnote.netlify.app/mcp using your own name.'));
 assert.ok(fs.readFileSync(new URL('../netlify/functions/lib/team/mcp.js', import.meta.url), 'utf8').includes('ticket-first'));
 assert.ok(!router.includes("demo === '1'"), 'demo query must not skip auth');
 assert.ok(router.includes("requiresAuth && !currentUser"));

@@ -33,3 +33,5 @@ Mutating claim, handoff, and heartbeat calls need an idempotency key. Lease writ
 ## Connection
 
 Connect with OAuth or a bot key as described in `docs/bots/CONNECT.md`. Send `Authorization: Bearer <cnbot_ token>` to the MCP server or the bot REST API.
+
+Connect phrase: `Connect to ClingNote at https://clingnote.netlify.app/mcp using your own name.`
