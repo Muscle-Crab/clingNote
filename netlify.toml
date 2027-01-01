@@ -77,3 +77,11 @@ external_node_modules = ["firebase-admin"]
 [functions."team"]
 included_files = ["netlify/functions/lib/**"]
 external_node_modules = ["firebase-admin", "@opentelemetry/api"]
+
+[functions."team-api"]
+included_files = ["netlify/functions/lib/**"]
+external_node_modules = ["firebase-admin", "@opentelemetry/api"]
+
+[functions."team-mcp"]
+included_files = ["netlify/functions/lib/**"]
+external_node_modules = ["firebase-admin", "@opentelemetry/api"]

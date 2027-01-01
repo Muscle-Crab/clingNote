@@ -2,7 +2,7 @@
 
 Hidden Team section for ClingNote. Personal tasks, streaks, pals, and community data stay in their existing collections. Team data uses the `bot*` namespace and nested `botWorkspaces` documents.
 
-This note covers the data model. The hidden Team board lives at `/team` and writes through `/.netlify/functions/team`. Later slices add the bot REST/MCP surface, GitHub sync, messaging, and notification delivery.
+This note covers the data model. The hidden Team board lives at `/team` and writes through `/.netlify/functions/team`. Bots call `/.netlify/functions/team-api?path=/me/current-ticket` or the MCP wrapper at `/.netlify/functions/team-mcp`. Later slices add GitHub sync, messaging, and notification delivery.
 
 ## Access
 
