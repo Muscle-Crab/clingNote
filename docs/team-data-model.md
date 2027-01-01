@@ -89,6 +89,8 @@ Owner activity: `listActivity` is owner-only. It returns audit events in time or
 
 Tickets are not GitHub-only. A ticket never requires a repo or PR. Every ticket has `category` `personal` or `work` (bot tickets default to `work`). An optional free-text `notes` field is allowed.
 
+Owner Home: `ownerHome` is owner-only. Home keeps the day picker, lock card, progress, and today's tasks, and adds each bot's ticket and status, reviews and test results, screenshots, PRs, and activity. Non-owner Home stays unchanged.
+
 ## Tests
 
 ```
