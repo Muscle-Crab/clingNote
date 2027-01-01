@@ -163,7 +163,7 @@
                 <h5 class="mb-2 font-bold tracking-tight text-gray-200 dark:text-white">{{ post.topic }}</h5>
               </a>
               <div v-if="post.mediaUrl" class="flex justify-center">
-                <template v-if="isVideoUrl(post.mediaUrl)">
+                <template v-if="isVideoPost(post)">
                   <video class="max-w-full max-h-80 rounded-lg object-contain" autoplay muted controls playsinline disablepictureinpicture>
                     <source :src="post.mediaUrl" type="video/mp4">
                     Your browser does not support the video tag.
@@ -405,11 +405,11 @@ import { sendBroadcast } from '@/composables/useNotifications';
 import { isNativeIOS } from '@/utils/platform';
 const isIOSApp = isNativeIOS(); // the 'Add to Home Screen' steps are web-only
 import { ref, onMounted, computed, watch} from 'vue';
-import { db, auth, storage } from '@/firebaseConfig';
+import { db, auth } from '@/firebaseConfig';
+import { upload as uploadStoredFile, remove as removeStoredFile } from '@/services/fileStorage';
 import Skeleton from "@/components/Skeleton.vue";
 import { collection, getDoc, onSnapshot, getDocs, addDoc, serverTimestamp, deleteDoc, doc, updateDoc, arrayUnion } from 'firebase/firestore';
 import { useRoute } from 'vue-router';
-import { ref as storageRef, uploadBytes, getDownloadURL, uploadBytesResumable } from "firebase/storage";
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
 import { demoVideo } from '@/utils/landingMedia';
@@ -486,6 +486,7 @@ async function deletePost(post) {
   try {
     await deleteDoc(doc(db, 'posts', post.id));
     filteredPosts.value = filteredPosts.value.filter(p => p.id !== post.id);
+    try { await removeStoredFile(post.mediaRef || post.mediaUrl); } catch (e) { console.error('Error deleting post media: ', e); }
   } catch (error) {
     console.error("Error deleting post: ", error);
   }
@@ -683,17 +684,18 @@ const createNewPost = async () => {
   newPost.value.message = messageOk.text || '';
 
   let mediaUrl = '';
+  let mediaRef = null;
   if (fileToUpload.value) {
     try {
-      mediaUrl = await uploadFile(fileToUpload.value);
+      const uploaded = await uploadFile(fileToUpload.value);
+      mediaUrl = uploaded.url;
+      mediaRef = { v: uploaded.v, key: uploaded.key, name: uploaded.name, contentType: uploaded.contentType, size: uploaded.size };
     } catch (error) {
       console.error('Error uploading file: ', error);
       isCreatingPost = false;
       return;
     }
   }
-
-  console.log('Media URL:', mediaUrl);
 
   const newPostData = {
     userId,
@@ -707,6 +709,7 @@ const createNewPost = async () => {
     showComments: false,
     comments: []
   };
+  if (mediaRef) newPostData.mediaRef = mediaRef;
 
   try {
     const docRef = await addDoc(collection(db, 'posts'), newPostData);
@@ -721,6 +724,7 @@ const createNewPost = async () => {
     }, 500);
   } catch (error) {
     console.error('Error adding new post to Firestore: ', error);
+    if (mediaRef) { try { await removeStoredFile(mediaRef); } catch (e) { /* orphan cleanup is best-effort */ } }
   } finally {
     isCreatingPost = false;
   }
@@ -977,38 +981,21 @@ const handleFileChange = async (event) => {
 
 function isVideoUrl(url) {
   const videoExtensions = ['.mp4', '.avi', '.mov', '.mkv', '.wmv', '.flv', '.webm'];
-  const urlParts = url.split('?')[0].split('.');
+  const urlParts = String(url || '').split('?')[0].split('.');
   const extension = urlParts[urlParts.length - 1].toLowerCase();
   return videoExtensions.includes(`.${extension}`);
+}
+function isVideoPost(post) {
+  const type = post && post.mediaRef && post.mediaRef.contentType;
+  if (type) return String(type).startsWith('video/');
+  return isVideoUrl(post && post.mediaUrl);
 }
 
 const uploadFile = async (file) => {
   if (!file) return null;
-  const storageReference = storageRef(storage, `uploads/${currentUser.value?.uid || 'anon'}_${Date.now()}_${file.name}`);
-  const uploadTask = uploadBytesResumable(storageReference, file);
-
-  return new Promise((resolve, reject) => {
-    uploadTask.on(
-        'state_changed',
-        (snapshot) => {
-          const progress = (snapshot.bytesTransferred / snapshot.totalBytes) * 100;
-          uploadProgress.value = progress;
-        },
-        (error) => {
-          console.error('Upload failed', error);
-          reject(error);
-        },
-        async () => {
-          try {
-            const downloadURL = await getDownloadURL(uploadTask.snapshot.ref);
-            console.log('File available at', downloadURL);
-            resolve(downloadURL);
-          } catch (error) {
-            console.error('Error getting download URL', error);
-            reject(error);
-          }
-        }
-    );
+  return uploadStoredFile(file, {
+    kind: 'room-media',
+    onProgress: (progress) => { uploadProgress.value = progress; },
   });
 };
 

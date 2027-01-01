@@ -449,12 +449,12 @@ import WorkoutModal from '@/components/home/WorkoutModal.vue';
 import YouTubeModal from '@/components/home/YouTubeModal.vue';
 import { auth } from '@/firebaseConfig'; // Assuming you have Firebase authentication configured
 import { onAuthStateChanged } from 'firebase/auth';
-import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage';
+import { upload as uploadStoredFile, remove as removeStoredFile } from '@/services/fileStorage';
+import { inferContentType, IMAGE_TYPES, DOC_TYPES } from '@/services/storagePaths';
 import data from '@/data.json';
 import {db} from '@/firebaseConfig'; // Assuming you have imported the Firebase setup file and exported the db instance
 import { doc, setDoc, serverTimestamp, getDoc, updateDoc, getFirestore, runTransaction, onSnapshot, arrayUnion } from 'firebase/firestore';
 const modalOpen = ref(false);
-import { deleteObject } from "firebase/storage";
 import { widgetTaskId } from '@/utils/widgetSnapshot';
 import ClingAdBanner from '@/components/ads/ClingAdBanner.vue';
 import { noteTaskCreated } from '@/utils/clingAds';
@@ -3319,35 +3319,53 @@ const handleUpload = async (event, taskIndex) => {
     return;
   }
 
-  const isImage = file.type.startsWith('image/');
-  const isDoc = file.type.includes('pdf') || file.type.includes('msword') || file.type.includes('text');
+  const contentType = inferContentType(file);
+  const isImage = IMAGE_TYPES.includes(contentType) || String(file.type || '').startsWith('image/');
+  const isDoc = DOC_TYPES.includes(contentType);
 
   if (!isImage && !isDoc) {
     alert('Only images or common documents allowed.');
     return;
   }
+  if (String(contentType) === 'image/svg+xml') {
+    alert('Only images or common documents allowed.');
+    return;
+  }
 
-  const storage = getStorage();
-  const path = isImage ? 'task_images' : 'task_files';
-  const fileRef = storageRef(storage, `${path}/${userId.value}_${Date.now()}_${file.name}`);
-  await uploadBytes(fileRef, file);
-  const downloadURL = await getDownloadURL(fileRef);
+  let uploaded = null;
+  try {
+    uploaded = await uploadStoredFile(file, { kind: isImage ? 'task-image' : 'task-file' });
+  } catch (error) {
+    alert(error.userMessage || 'Only images or common documents allowed.');
+    return;
+  }
 
   // Update task with appropriate URL
   const selectedDayDocRef = doc(db, 'weeklyRoutines', `${userId.value}_${days[selectedDayIndex.value].day}`);
   const docSnap = await getDoc(selectedDayDocRef);
-  if (!docSnap.exists()) return;
+  if (!docSnap.exists()) { await removeStoredFile(uploaded); return; }
 
   const tasks = docSnap.data().tasks;
+  const previous = isImage
+    ? (tasks[taskIndex].imageRef || tasks[taskIndex].imageURL)
+    : (tasks[taskIndex].fileRef || tasks[taskIndex].fileURL);
   if (isImage) {
-    tasks[taskIndex].imageURL = downloadURL;
+    tasks[taskIndex].imageURL = uploaded.url;
+    tasks[taskIndex].imageRef = { v: uploaded.v, key: uploaded.key, name: uploaded.name, contentType: uploaded.contentType, size: uploaded.size };
   } else {
-    tasks[taskIndex].fileURL = downloadURL;
+    tasks[taskIndex].fileURL = uploaded.url;
+    tasks[taskIndex].fileRef = { v: uploaded.v, key: uploaded.key, name: uploaded.name, contentType: uploaded.contentType, size: uploaded.size };
     tasks[taskIndex].fileName = file.name;
   }
 
-  await updateDoc(selectedDayDocRef, { tasks });
+  try {
+    await updateDoc(selectedDayDocRef, { tasks });
+  } catch (error) {
+    await removeStoredFile(uploaded);
+    throw error;
+  }
   selectedDayRoutine.value[taskIndex] = tasks[taskIndex];
+  if (previous) { try { await removeStoredFile(previous); } catch (e) { /* replacement already saved */ } }
 };
 
 const removeTaskAttachment = async (field) => {
@@ -3368,21 +3386,21 @@ const removeTaskAttachment = async (field) => {
       );
 
       if (taskIndex !== -1) {
-        const url = taskDetail.value[field];
+        const stored = field === 'imageURL'
+          ? (tasks[taskIndex].imageRef || taskDetail.value.imageRef || taskDetail.value[field])
+          : (tasks[taskIndex].fileRef || taskDetail.value.fileRef || taskDetail.value[field]);
 
-        // Optionally delete from Firebase Storage
-        if (url?.includes('firebase')) {
-          const fileRef = storageRef(getStorage(), url);
-          await deleteObject(fileRef);
-        }
+        await removeStoredFile(stored);
 
         // Remove the file/image fields
         tasks[taskIndex][field] = null;
+        if (field === 'imageURL') tasks[taskIndex].imageRef = null;
 
         // If file, also remove name/type
         if (field === 'fileURL') {
           tasks[taskIndex].fileName = null;
           tasks[taskIndex].fileType = null;
+          tasks[taskIndex].fileRef = null;
         }
 
         await updateDoc(selectedDayDocRef, { tasks });
@@ -3390,9 +3408,11 @@ const removeTaskAttachment = async (field) => {
         // Update local state
         selectedDayRoutine.value[taskIndex][field] = null;
         taskDetail.value[field] = null;
+        if (field === 'imageURL') taskDetail.value.imageRef = null;
         if (field === 'fileURL') {
           taskDetail.value.fileName = null;
           taskDetail.value.fileType = null;
+          taskDetail.value.fileRef = null;
         }
 
         console.log(`${field} removed.`);
