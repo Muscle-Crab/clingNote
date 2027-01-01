@@ -272,8 +272,9 @@ const onMustDoEmergency = async () => {
     const s = await teamApi('session');
     const ws = (s.workspaces || [])[0];
     if (!ws) return;
+    try { await teamApi('emergencyUnlock', { workspaceId: ws.id || ws.workspaceId }); } catch (e) { if (e.code !== 'WAIT_REQUIRED') throw e; }
     await new Promise((r) => setTimeout(r, (mustDoLock.value.emergencyWaitSec || 30) * 1000));
-    await teamApi('emergencyUnlock', { workspaceId: ws.id || ws.workspaceId, waitedSec: mustDoLock.value.emergencyWaitSec || 30 });
+    await teamApi('emergencyUnlock', { workspaceId: ws.id || ws.workspaceId });
     await syncMustDoLock();
     await loadMustDoLock();
   } catch (e) { console.warn('must-do emergency', e && e.message); }
