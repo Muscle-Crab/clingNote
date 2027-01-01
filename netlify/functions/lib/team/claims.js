@@ -6,7 +6,7 @@ const crypto = require('crypto');
 const P = require('./paths');
 const { DEFAULTS, PRIORITY_RANK } = require('./defaults');
 const { hashToken, newFencingToken, toMs } = require('./tokens');
-const { outboxRecord, writeOutbox, startEventId, expireEventId } = require('./outbox');
+const { outboxRecord, writeOutbox, startEventId, expireEventId, completeEventId } = require('./outbox');
 const { canAccessTicket, isPersonalTicket } = require('./access');
 
 const PERSONAL_MARKER = 'personal';
@@ -241,7 +241,9 @@ function releaseLeaseInTx(tx, db, { workspaceId, botId, status, ticketSnap, pool
     writeOutbox(tx, db, outboxRecord({
       eventId, workspaceId, type, recipientUid: ws.ownerUid, ticketId, botId,
       title: markInterrupted ? 'Bot lease expired' : 'Ticket released',
-      body: `${botId} ${markInterrupted ? 'lost' : 'released'} ${ticket.key || ticketId}`,
+      body: isPersonalTicket(ticket)
+        ? `${botId} ${markInterrupted ? 'lost' : 'released'} a personal ticket`
+        : `${botId} ${markInterrupted ? 'lost' : 'released'} ${ticket.key || ticketId}`,
       payload: { reason: reason || null, attempt }, nowMs, notificationSettings: ws.notificationSettings || (ws.settings && ws.settings.notifications),
     }));
   }
@@ -410,7 +412,9 @@ async function claimInternal(db, opts) {
         eventId: startEventId(workspaceId, picked.id, attemptNumber),
         workspaceId, type: 'ticket.started', recipientUid: bundle.ws.ownerUid, ticketId: picked.id, botId,
         title: 'Bot started a ticket',
-        body: `${bundle.bot.displayName || botId} started ${picked.data.key}`,
+        body: isPersonalTicket(picked.data)
+          ? `${bundle.bot.displayName || botId} started a personal ticket`
+          : `${bundle.bot.displayName || botId} started ${picked.data.key}`,
         payload: { attempt: attemptNumber, branch }, nowMs,
         notificationSettings: bundle.ws.notificationSettings || settings.notifications,
       }));
@@ -514,6 +518,20 @@ async function releaseLease(db, { workspaceId, botId, leaseId, attempt, fencingT
       workspaceId, botId, status, ticketSnap, pools, nowMs, reason: 'released',
       markInterrupted: false, blockTicket: false, notifyOwner: false, ws: wsSnap.data(),
     });
+    const settings = settingsOf(wsSnap.exists ? wsSnap.data() : {});
+    if (settings.notifications ? settings.notifications.completeAlerts !== false : true) {
+      const ticket = ticketSnap.exists ? ticketSnap.data() : {};
+      const personal = isPersonalTicket(ticket);
+      writeOutbox(tx, db, outboxRecord({
+        eventId: completeEventId(workspaceId, status.activeTicketId, attempt),
+        workspaceId, type: 'ticket.completed', recipientUid: wsSnap.exists ? wsSnap.data().ownerUid : null,
+        ticketId: status.activeTicketId, botId,
+        title: 'Bot finished a ticket',
+        body: personal ? `${botId} finished a personal ticket` : `${botId} finished ${ticket.key || status.activeTicketId}`,
+        payload: { attempt }, nowMs,
+        notificationSettings: (wsSnap.exists && (wsSnap.data().notificationSettings || settings.notifications)) || settings.notifications,
+      }));
+    }
     const out = { released: true, ticketId: status.activeTicketId };
     writeIdempotent(tx, idem.ref, { callerId: botId, workspaceId, key: idempotencyKey, hash, action: 'release', result: out, nowMs });
     return out;
