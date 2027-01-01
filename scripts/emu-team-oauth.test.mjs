@@ -112,6 +112,42 @@ await step('replayed authorization code is rejected', async () => {
   }
 });
 
+await step('concurrent token exchange consumes the code once', async () => {
+  const client = await oauth.registerClient(db, { client_name: 'RaceBot', redirect_uris: [redirect] });
+  const approved = await oauth.approveAuthorize(db, {
+    uid: owner.uid, name: owner.name,
+    body: {
+      client_id: client.client_id, redirect_uri: redirect, response_type: 'code',
+      scope: 'work', code_challenge: challenge, code_challenge_method: 'S256',
+      bot_name: 'RaceBot', account_email: 'race@example.test', state: 'race',
+    },
+  });
+  const code = new URL(approved.redirectTo).searchParams.get('code');
+  const attempt = () => oauth.exchangeCode(db, {
+    grant_type: 'authorization_code', code, code_verifier: verifier,
+    client_id: client.client_id, redirect_uri: redirect,
+  });
+  const settled = await Promise.allSettled([attempt(), attempt()]);
+  const ok = settled.filter((row) => row.status === 'fulfilled');
+  const bad = settled.filter((row) => row.status === 'rejected');
+  if (ok.length !== 1 || bad.length !== 1) throw new Error(`expected one winner, got ${ok.length}`);
+  if (bad[0].reason.code !== 'INVALID_GRANT') throw bad[0].reason;
+});
+
+await step('oauth register is rate limited per client address', async () => {
+  const event = { headers: { 'x-nf-client-connection-ip': '203.0.113.9' } };
+  const nowMs = Date.now();
+  for (let i = 0; i < oauth.REGISTER_LIMIT; i += 1) {
+    await oauth.rateLimitRegister(db, event, nowMs);
+  }
+  try {
+    await oauth.rateLimitRegister(db, event, nowMs);
+    throw new Error('register limit should reject');
+  } catch (e) {
+    if (e.code !== 'RATE_LIMIT') throw e;
+  }
+});
+
 await step('authorize links an existing pilot bot instead of duplicating it', async () => {
   const client = await oauth.registerClient(db, { client_name: 'Nori', redirect_uris: [redirect] });
   const linked = await oauth.approveAuthorize(db, {

@@ -46,6 +46,7 @@ const handler = async (event, deps = {}) => {
     const db = deps.db || getAdmin().firestore();
     const nowMs = deps.nowMs || Date.now();
     if (event.httpMethod === 'POST' && op === 'register') {
+      await oauth.rateLimitRegister(db, event, nowMs);
       return reply(201, await oauth.registerClient(db, parseBody(event), nowMs));
     }
     if (event.httpMethod === 'POST' && op === 'token') {

@@ -12,6 +12,8 @@ const accounts = require('./accounts');
 
 const CODE_TTL_MS = 10 * 60 * 1000;
 const CLIENT_NAME_MAX = 40;
+const REGISTER_LIMIT = 20;
+const REGISTER_WINDOW_MS = 60 * 60 * 1000;
 const HIGH_LEVEL = new Set(['work', 'review']);
 
 // Same blob look lists as the Team assignee chips. Kept here so OAuth can assign
@@ -92,6 +94,29 @@ async function ownerWorkspace(db, uid) {
     if (member && member.role === 'owner') return { workspaceId: ws.id || ws.workspaceId, member };
   }
   throw err(403, 'FORBIDDEN', 'Only the Team owner can connect a bot');
+}
+
+function registerClientIp(event) {
+  const headers = (event && event.headers) || {};
+  const pick = (name) => {
+    const key = Object.keys(headers).find((k) => k.toLowerCase() === name);
+    return key ? String(headers[key]) : '';
+  };
+  const forwarded = pick('x-forwarded-for').split(',')[0].trim();
+  return pick('x-nf-client-connection-ip') || forwarded || pick('client-ip') || 'unknown';
+}
+
+async function rateLimitRegister(db, event, nowMs = Date.now()) {
+  const ip = registerClientIp(event);
+  const windowId = Math.floor(nowMs / REGISTER_WINDOW_MS);
+  const key = crypto.createHash('sha256').update(`${ip}:${windowId}`).digest('hex').slice(0, 40);
+  const ref = db.doc(`botOauthRegisterLimits/${key}`);
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const count = snap.exists ? Number(snap.data().count || 0) : 0;
+    if (count >= REGISTER_LIMIT) throw err(429, 'RATE_LIMIT', 'Too many client registrations');
+    tx.set(ref, { count: count + 1, windowId, updatedAt: new Date(nowMs) }, { merge: true });
+  });
 }
 
 async function registerClient(db, body = {}, nowMs = Date.now()) {
@@ -290,18 +315,21 @@ async function exchangeCode(db, form, nowMs = Date.now()) {
   if (!code || !verifier) throw err(400, 'INVALID_REQUEST', 'code and code_verifier required');
   if (verifier.length < 43 || verifier.length > 128) throw err(400, 'INVALID_REQUEST', 'code_verifier length invalid');
   const ref = db.doc(P.oauthCode(tokens.hashToken(code)));
-  const snap = await ref.get();
-  if (!snap.exists) throw err(400, 'INVALID_GRANT', 'Unknown authorization code');
-  const row = snap.data();
-  if (row.used) throw err(400, 'INVALID_GRANT', 'Authorization code already used');
-  const exp = tokens.toMs(row.expiresAt);
-  if (exp != null && exp <= nowMs) throw err(400, 'INVALID_GRANT', 'Authorization code expired');
-  if (form.client_id && form.client_id !== row.clientId) throw err(400, 'INVALID_GRANT', 'client_id mismatch');
-  if (form.redirect_uri && assertRedirectUri(form.redirect_uri) !== row.redirectUri && form.redirect_uri !== row.redirectUri) {
-    throw err(400, 'INVALID_GRANT', 'redirect_uri mismatch');
-  }
-  if (pkceChallenge(verifier) !== row.codeChallenge) throw err(400, 'INVALID_GRANT', 'PKCE verification failed');
-  await ref.set({ used: true, usedAt: new Date(nowMs) }, { merge: true });
+  const row = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) throw err(400, 'INVALID_GRANT', 'Unknown authorization code');
+    const data = snap.data();
+    if (data.used) throw err(400, 'INVALID_GRANT', 'Authorization code already used');
+    const exp = tokens.toMs(data.expiresAt);
+    if (exp != null && exp <= nowMs) throw err(400, 'INVALID_GRANT', 'Authorization code expired');
+    if (form.client_id && form.client_id !== data.clientId) throw err(400, 'INVALID_GRANT', 'client_id mismatch');
+    if (form.redirect_uri && assertRedirectUri(form.redirect_uri) !== data.redirectUri && form.redirect_uri !== data.redirectUri) {
+      throw err(400, 'INVALID_GRANT', 'redirect_uri mismatch');
+    }
+    if (pkceChallenge(verifier) !== data.codeChallenge) throw err(400, 'INVALID_GRANT', 'PKCE verification failed');
+    tx.set(ref, { used: true, usedAt: new Date(nowMs) }, { merge: true });
+    return data;
+  });
   const botSnap = await db.doc(P.member(row.workspaceId, row.botId)).get();
   if (!botSnap.exists || botSnap.data().status !== 'active') throw err(400, 'INVALID_GRANT', 'Bot is not active');
   const scopes = grantScopes(row.scopes || DEFAULT_BOT_SCOPES, botSnap.data());
@@ -355,6 +383,6 @@ function protectedResourceMetadata(origin) {
 
 module.exports = {
   CODE_TTL_MS, SHAPES, COLORS, parseScope, grantScopes, pkceChallenge, lookForNewBot,
-  registerClient, previewAuthorize, approveAuthorize, denyAuthorize, exchangeCode,
+  REGISTER_LIMIT, rateLimitRegister, registerClient, previewAuthorize, approveAuthorize, denyAuthorize, exchangeCode,
   originFromEvent, authorizationServerMetadata, protectedResourceMetadata,
 };
