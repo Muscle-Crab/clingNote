@@ -272,13 +272,13 @@ async function ticketDetail(db, { workspaceId, uid, ticketId }) {
   const handoffs = await db.collection(P.handoffs(workspaceId, ticketId)).get();
   const prId = snap.data().currentPrId;
   const prSnap = prId ? await db.doc(P.pr(workspaceId, prId)).get() : null;
-  if (prSnap && prSnap.exists && prSnap.data().ticketId && prSnap.data().ticketId !== ticketId) {
-    throw err(404, 'NOT_FOUND', 'Ticket not found');
-  }
+  const pr = prSnap && prSnap.exists && (!prSnap.data().ticketId || prSnap.data().ticketId === ticketId)
+    ? { id: prSnap.id, ...prSnap.data() }
+    : null;
   return {
     ticket: { id: snap.id, ...snap.data() },
     handoffs: handoffs.docs.map((d) => ({ id: d.id, ...d.data() })),
-    pr: prSnap && prSnap.exists ? { id: prSnap.id, ...prSnap.data() } : null,
+    pr,
   };
 }
 

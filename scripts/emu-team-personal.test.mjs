@@ -170,6 +170,9 @@ await step('ticket channel access cannot be bypassed by pairing channelId with a
   }
   const listed = await dispatch(db, owner, { action: 'listMessages', workspaceId, channelId });
   if (!listed.messages.some((m) => m.text === 'Owner only comment')) throw new Error('owner could not read personal ticket comments');
+  const audits = await db.collection(`botWorkspaces/${workspaceId}/audit`).get();
+  const commentAudit = audits.docs.map((d) => d.data()).find((a) => a.action === 'message.post' && a.detail && a.detail.channelId === channelId);
+  if (!commentAudit || commentAudit.ticketId !== mine.id) throw new Error('personal ticket comment audit missing ticketId');
 });
 
 await step('linking or syncing a PR cannot move or read another member personal ticket PR', async () => {
@@ -208,6 +211,10 @@ await step('linking or syncing a PR cannot move or read another member personal 
   } catch (e) {
     if (e.code !== 'FORBIDDEN') throw e;
   }
+  await dispatch(db, owner, { action: 'approvePrMerge', workspaceId, prId: linked.prId });
+  const audits = await db.collection(`botWorkspaces/${workspaceId}/audit`).get();
+  const mergeAudit = audits.docs.map((d) => d.data()).find((a) => a.action === 'pr.merge_ok' && a.detail && a.detail.prId === linked.prId);
+  if (!mergeAudit || mergeAudit.ticketId !== mine.id) throw new Error('personal PR approval audit missing ticketId');
 });
 
 await step('bots cannot read personal tickets unless assigned to them', async () => {

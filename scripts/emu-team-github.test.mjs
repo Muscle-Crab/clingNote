@@ -39,6 +39,26 @@ await step('ticket links to a real PR URL and stores review status', async () =>
   globalThis.__pr = linked.prId;
 });
 
+await step('moving a PR to another ticket leaves the original ticket readable', async () => {
+  const first = await dispatch(db, owner, { action: 'createTicket', workspaceId, fields: { title: 'PR source', status: 'ready' } });
+  const second = await dispatch(db, owner, { action: 'createTicket', workspaceId, fields: { title: 'PR dest', status: 'ready' } });
+  const linked = await dispatch(db, owner, {
+    action: 'linkPr', workspaceId, ticketId: first.ticketId,
+    pr: { repo: 'Muscle-Crab/clingNote', number: 41, title: 'Move me' },
+  });
+  await dispatch(db, owner, {
+    action: 'linkPr', workspaceId, ticketId: second.ticketId,
+    pr: { repo: 'Muscle-Crab/clingNote', number: 41, title: 'Moved' },
+  });
+  const source = await dispatch(db, owner, { action: 'ticketDetail', workspaceId, ticketId: first.ticketId });
+  if (!source.ticket || source.ticket.id !== first.ticketId) throw new Error('source ticketDetail failed after PR move');
+  if (source.pr) throw new Error('source ticket still showed the moved PR');
+  const sourceDoc = (await db.doc(`botWorkspaces/${workspaceId}/tickets/${first.ticketId}`).get()).data();
+  if (sourceDoc.currentPrId) throw new Error('source currentPrId was not cleared');
+  const dest = await dispatch(db, owner, { action: 'ticketDetail', workspaceId, ticketId: second.ticketId });
+  if (!dest.pr || dest.pr.id !== linked.prId) throw new Error('destination ticket missing moved PR');
+});
+
 await step('javascript PR urls and missing tickets are rejected', async () => {
   try {
     await dispatch(db, owner, {
