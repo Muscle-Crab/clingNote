@@ -235,7 +235,11 @@ onBeforeUnmount(() => stopFocusMode());
 const lockSt = ref({ authorization: 'unsupported', selectionCount: 0 });
 if (lockAvailable()) clingLock.status().then((r) => { if (r) lockSt.value = r; }).catch(() => {});
 // Settings "Locked apps": same flow as the assistant's pick_apps (HomeView). Disabled during any lock (src/utils/lockedAppsRow.js).
-const lockedApps = computed(() => lockedAppsRow({ native: lockAvailable(), status: lockSt.value }));
+const lockPickError = ref('');
+const lockedApps = computed(() => {
+  const row = lockedAppsRow({ native: lockAvailable(), status: lockSt.value });
+  return lockPickError.value ? { ...row, sub: lockPickError.value } : row;
+});
 const lockedAppsBusy = ref(false);
 const mustDoLock = ref({ enabled: false, morningTime: '07:00', locked: false, sub: 'Locks picked apps until must-do tasks are done' });
 const loadMustDoLock = async () => {
@@ -281,7 +285,7 @@ const onMustDoEmergency = async () => {
 };
 onMounted(() => { loadMustDoLock(); });
 const onPickLockedApps = async () => {
-  if (lockedAppsBusy.value) return; lockedAppsBusy.value = true;
+  if (lockedAppsBusy.value) return; lockedAppsBusy.value = true; lockPickError.value = '';
   try {
     const st = await clingLock.status().catch(() => null); if (st) lockSt.value = st;
     if (lockedAppsRow({ native: lockAvailable(), status: lockSt.value }).disabled) return; // a lock started since the last read
@@ -289,7 +293,8 @@ const onPickLockedApps = async () => {
     const r = await clingLock.pickApps();
     if (r && r.saved) { try { localStorage.setItem(LOCK_PREF, '1'); } catch (e) { /* ignore */ } window.dispatchEvent(new Event('cling:applock-changed')); }
     const s2 = await clingLock.status().catch(() => null); if (s2) lockSt.value = s2;
-  } finally { lockedAppsBusy.value = false; }
+  } catch (e) { lockPickError.value = (e && e.message) || 'Could not update locked apps.'; }
+  finally { lockedAppsBusy.value = false; }
 };
 const wakeLockBlock = computed(() => wakeLockNote({ native: lockAvailable(), authorized: lockSt.value.authorization === 'approved', selectionCount: lockSt.value.selectionCount || 0, wakeTime: '00:00' } /* the wake time itself is checked on Home */));
 const wakeLockSub = computed(() => wakeLockBlock.value || 'Your picked apps lock at your wake time for your day length, even when ClingNote is closed. Skip lock-in today still works.');

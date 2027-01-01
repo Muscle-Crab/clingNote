@@ -127,7 +127,7 @@ const canPick = lockAvailable();
 const needsPro = (e) => !!(e && (e.status === 402 || /pro required/i.test(e.message || '')));
 const openLockPaywall = () => router.push({ path: '/paywall', query: { feature: 'lockIn', from: route.fullPath } });
 // Free accounts: Start next session / Add apps open the existing paywall (same path as Lock in on Home). A 402 from the server does too, so the red "Pro required" line is not the only way out.
-const addApps = async () => { if (!(await requirePro(router, 'lockIn'))) return; try { const a = await clingLock.requestAuthorization(); if (a.status === 'approved') await clingLock.pickApps(); } catch (e) { if (needsPro(e)) openLockPaywall(); } };
+const addApps = async () => { if (!(await requirePro(router, 'lockIn'))) return; try { const a = await clingLock.requestAuthorization(); if (a.status === 'approved') await clingLock.pickApps(); } catch (e) { if (needsPro(e)) openLockPaywall(); else sch.err = (e && e.message) || 'Could not update locked apps.'; } };
 const doNextSession = async () => { sch.err = ''; if (!(await requirePro(router, 'lockIn'))) return; try { await eh.startNextSession(sch.hours); } catch (e) { if (needsPro(e)) { openLockPaywall(); return; } sch.err = e.message || 'Could not start the session'; } };
 // The shutdown card is the only thing on screen. If this account cannot start a session, open the paywall once per ended session instead of leaving a dead "Pro required" label.
 let paywallFor = '';

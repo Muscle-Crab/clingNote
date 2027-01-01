@@ -9,10 +9,42 @@ const err = (status, code, message) => Object.assign(new Error(message), { statu
 const DEFAULT_LOCK = { enabled: false, morningTime: '07:00', timeZone: 'America/New_York', emergencyWaitSec: 30 };
 const EMERGENCY_START_TTL_MS = 2 * 60 * 1000;
 
+async function readLockState(db, uid) {
+  const snap = await db.doc(`botTaskLocks/${uid}`).get();
+  return snap.exists ? snap.data() : {};
+}
+
 async function clearEmergencyStart(db, uid, nowMs = Date.now()) {
   await db.doc(`botTaskLocks/${uid}`).set({
-    uid, emergencyRequestedAt: null, updatedAt: new Date(nowMs),
+    uid, emergencyRequestedAt: null, emergencySelectionVersion: null, emergencyLockStateVersion: null,
+    updatedAt: new Date(nowMs),
   }, { merge: true });
+}
+
+async function bumpLockVersions(db, uid, { selection = false, lockState = false, nowMs = Date.now() } = {}) {
+  const state = await readLockState(db, uid);
+  const next = {
+    uid,
+    selectionVersion: (Number(state.selectionVersion) || 0) + (selection ? 1 : 0),
+    lockStateVersion: (Number(state.lockStateVersion) || 0) + (lockState ? 1 : 0),
+    emergencyRequestedAt: null,
+    emergencySelectionVersion: null,
+    emergencyLockStateVersion: null,
+    updatedAt: new Date(nowMs),
+  };
+  if (selection) next.selectionChangedAt = nowMs;
+  if (lockState) next.lockStateChangedAt = nowMs;
+  await db.doc(`botTaskLocks/${uid}`).set(next, { merge: true });
+  return next;
+}
+
+function emergencyStartCurrent(state, nowMs) {
+  const started = Number(state && state.emergencyRequestedAt) || 0;
+  if (!pendingEmergencyFresh(started, nowMs)) return false;
+  const selectionVersion = Number(state.selectionVersion) || 0;
+  const lockStateVersion = Number(state.lockStateVersion) || 0;
+  return Number(state.emergencySelectionVersion) === selectionVersion
+    && Number(state.emergencyLockStateVersion) === lockStateVersion;
 }
 
 function pendingEmergencyFresh(started, nowMs) {
@@ -65,7 +97,7 @@ async function taskLockStatus(db, { workspaceId, uid, nowMs = Date.now() }) {
   const state = stateSnap.exists ? stateSnap.data() : {};
   const tickets = await loadOwnerTickets(db, workspaceId, uid);
   const openMustDos = tickets.filter((t) => isMustDo(t, uid));
-  if (!openMustDos.length && state.emergencyRequestedAt) await clearEmergencyStart(db, uid, nowMs);
+  if (!openMustDos.length && state.emergencyRequestedAt) await bumpLockVersions(db, uid, { lockState: true, nowMs });
   const locked = shouldLock({ settings, tickets, uid, nowMs, emergencyUntil: state.emergencyUntil || 0 });
   return {
     enabled: !!settings.enabled,
@@ -86,15 +118,19 @@ async function setTaskLock(db, { workspaceId, uid, name, enabled, morningTime, n
   if (typeof enabled === 'boolean') next.enabled = enabled;
   if (morningTime && /^\d{2}:\d{2}$/.test(morningTime)) next.morningTime = morningTime;
   await wsRef.set({ taskLock: next, updatedAt: new Date(nowMs) }, { merge: true });
-  await clearEmergencyStart(db, uid, nowMs);
+  await bumpLockVersions(db, uid, { lockState: true, nowMs });
   await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: 'tasklock.settings', nowMs });
   return taskLockStatus(db, { workspaceId, uid, nowMs });
 }
 
 async function noteLockAppsChanged(db, { workspaceId, uid, nowMs = Date.now() }) {
   await loadHuman(db, workspaceId, uid);
-  await clearEmergencyStart(db, uid, nowMs);
-  return { ok: true };
+  const next = await bumpLockVersions(db, uid, { selection: true, nowMs });
+  return { ok: true, selectionVersion: next.selectionVersion };
+}
+
+async function noteLockStateChanged(db, uid, nowMs = Date.now()) {
+  await bumpLockVersions(db, uid, { lockState: true, nowMs });
 }
 
 async function completePersonal(db, { workspaceId, uid, name, ticketId, nowMs = Date.now() }) {
@@ -109,7 +145,7 @@ async function completePersonal(db, { workspaceId, uid, name, ticketId, nowMs = 
   await snap.ref.set({ status: 'done', updatedAt: new Date(nowMs), version: (ticket.version || 1) + 1 }, { merge: true });
   await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: 'personal.done', ticketId, nowMs });
   const status = await taskLockStatus(db, { workspaceId, uid, nowMs });
-  if (!(status.openMustDos || []).length) await clearEmergencyStart(db, uid, nowMs);
+  await bumpLockVersions(db, uid, { lockState: true, nowMs });
   if (!status.locked) {
     await db.doc(P.outbox(`${workspaceId}_${uid}_unlock_${nowMs}`)).set({
       eventId: `${workspaceId}_${uid}_unlock_${nowMs}`, workspaceId, channel: 'urgent', type: 'task.unlocked',
@@ -126,15 +162,20 @@ async function emergencyUnlock(db, { workspaceId, uid, nowMs = Date.now() }) {
   const ws = await db.doc(P.workspace(workspaceId)).get();
   const settings = lockSettings(ws.exists ? ws.data() : {});
   const tickets = await loadOwnerTickets(db, workspaceId, uid);
-  if (!tickets.some((t) => isMustDo(t, uid))) await clearEmergencyStart(db, uid, nowMs);
+  if (!tickets.some((t) => isMustDo(t, uid))) await bumpLockVersions(db, uid, { lockState: true, nowMs });
   const ref = db.doc(`botTaskLocks/${uid}`);
   const stateSnap = await ref.get();
-  const started = stateSnap.exists ? Number(stateSnap.data().emergencyRequestedAt) || 0 : 0;
-  if (!pendingEmergencyFresh(started, nowMs)) {
-    await ref.set({ uid, workspaceId, emergencyRequestedAt: nowMs, updatedAt: new Date(nowMs) }, { merge: true });
+  const state = stateSnap.exists ? stateSnap.data() : {};
+  if (!emergencyStartCurrent(state, nowMs)) {
+    await ref.set({
+      uid, workspaceId, emergencyRequestedAt: nowMs,
+      emergencySelectionVersion: Number(state.selectionVersion) || 0,
+      emergencyLockStateVersion: Number(state.lockStateVersion) || 0,
+      updatedAt: new Date(nowMs),
+    }, { merge: true });
     throw err(409, 'WAIT_REQUIRED', 'Wait before emergency unlock');
   }
-  if (nowMs - started < settings.emergencyWaitSec * 1000) {
+  if (nowMs - (Number(state.emergencyRequestedAt) || 0) < settings.emergencyWaitSec * 1000) {
     throw err(409, 'WAIT_REQUIRED', 'Wait before emergency unlock');
   }
   const until = nowMs + 12 * 3600 * 1000;
@@ -161,6 +202,6 @@ async function rolloverMustDos(db, workspaceId, nowMs = Date.now()) {
 
 module.exports = {
   DEFAULT_LOCK, EMERGENCY_START_TTL_MS, lockSettings, isMustDo, shouldLock, morningReached,
-  taskLockStatus, setTaskLock, noteLockAppsChanged, completePersonal, emergencyUnlock, rolloverMustDos,
-  clearEmergencyStart, pendingEmergencyFresh,
+  taskLockStatus, setTaskLock, noteLockAppsChanged, noteLockStateChanged, completePersonal, emergencyUnlock, rolloverMustDos,
+  clearEmergencyStart, pendingEmergencyFresh, emergencyStartCurrent, bumpLockVersions,
 };
