@@ -273,6 +273,20 @@ async function route(db, auth, { method, path, query, body, headers, nowMs = Dat
       openQuestions: body && body.openQuestions, branch: body && body.branch, nowMs,
     });
   }
+  if (method === 'GET' && p === '/project-profile') {
+    requireScope(auth.scopes, 'workspace:read');
+    const profile = require('./profile');
+    return profile.getProfile(db, { workspaceId: auth.workspaceId, projectId: (query && query.projectId) || 'cn' });
+  }
+  if (method === 'POST' && p === '/project-profile/decisions') {
+    requireScope(auth.scopes, 'tickets:write');
+    const profile = require('./profile');
+    return profile.appendDecision(db, {
+      workspaceId: auth.workspaceId, projectId: (body && body.projectId) || 'cn',
+      text: body && body.text, reason: body && body.reason, nowMs,
+      author: { type: 'bot', id: auth.botId, name: auth.bot.displayName },
+    });
+  }
   if (method === 'POST' && p === '/resume') {
     requireScope(auth.scopes, 'tickets:claim');
     return claims.resumeTicket(db, { workspaceId: auth.workspaceId, botId: auth.botId, ticketId: body && body.ticketId, nowMs });

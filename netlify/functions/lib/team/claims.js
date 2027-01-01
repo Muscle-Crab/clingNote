@@ -457,8 +457,13 @@ async function claimInternal(db, opts) {
 }
 
 async function wakeAssigned(db, opts, result) {
+  if (result && result.ticketId) {
+    try {
+      const ticketSnap = await db.doc(P.ticket(opts.workspaceId, result.ticketId)).get();
+      result.projectProfile = await require('./profile').profileForTicket(db, opts.workspaceId, ticketSnap.exists ? ticketSnap.data() : null);
+    } catch (e) { result.projectProfile = null; }
+  }
   try {
-    const wake = require('./wake');
     const inbox = require('./inbox');
     const ticketId = result && result.ticketId;
     const attempt = (result && result.attempt) || 1;

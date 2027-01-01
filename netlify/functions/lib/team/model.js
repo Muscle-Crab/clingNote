@@ -93,7 +93,9 @@ async function createProject(db, { workspaceId, projectId, key, name, repository
   const now = nowDate(nowMs);
   const doc = {
     key, name: name || key, counter: 0, repositories: repository ? [repository] : [],
-    targetBranch, mergePolicy: 'risky-only', createdAt: now, updatedAt: now, version: 1,
+    links: repository && /^https:\/\//.test(repository) ? [{ kind: 'repo', url: repository }] : [],
+    targetBranch, defaultBranch: targetBranch, setupCommand: '', testCommand: '', conventions: '',
+    mergePolicy: 'risky-only', createdAt: now, updatedAt: now, version: 1,
   };
   await db.doc(P.project(workspaceId, projectId)).set(doc);
   return doc;

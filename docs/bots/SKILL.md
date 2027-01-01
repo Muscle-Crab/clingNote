@@ -38,6 +38,8 @@ Use this skill whenever you work on ClingNote Team tickets.
 - `ack_inbox` — acknowledge one inbox event by id
 - `checkpoint` — save progress without releasing the ticket
 - `resume_ticket` — resume the held ticket with a rotated lease credential
+- `get_project_profile` — read project links, commands, conventions, and decisions
+- `append_project_decision` — append a decision; only the owner changes rules
 
 Mutating claim, handoff, and heartbeat calls need an idempotency key. Lease writes also need the current `leaseId`, `attempt`, and `fencingToken`.
 
