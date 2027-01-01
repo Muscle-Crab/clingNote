@@ -141,13 +141,26 @@ async function updateTicket(db, auth, { ticketId, leaseId, attempt, fencingToken
   return { ok: true };
 }
 
+const BOT_CREATE_FIELDS = ['title', 'goal', 'acceptanceCriteria', 'outOfScope', 'stopIf', 'priority', 'repo', 'proofRequired', 'important', 'blockedByIds', 'parentId'];
+
+function allowBotCreateFields(fields = {}) {
+  const out = {};
+  BOT_CREATE_FIELDS.forEach((key) => {
+    if (Object.prototype.hasOwnProperty.call(fields, key)) out[key] = fields[key];
+  });
+  const labels = Array.isArray(fields.labels) ? fields.labels.filter((l) => l && l !== 'personal') : [];
+  out.labels = labels;
+  out.status = fields.status === 'ready' ? 'ready' : 'backlog';
+  return out;
+}
+
 async function createTicket(db, auth, { fields, nowMs }) {
   requireScope(auth.scopes, 'tickets:write');
   if (auth.bot.role === 'viewer') throw err(403, 'NOT_ELIGIBLE', 'Viewer bots cannot create tickets');
   const ticketId = `t_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
   const ticket = await model.createTicket(db, {
     workspaceId: auth.workspaceId, ticketId, projectId: 'cn', nowMs,
-    fields: { ...fields, reporterId: auth.botId, status: fields.status === 'ready' ? 'ready' : 'backlog' },
+    fields: { ...allowBotCreateFields(fields), reporterId: auth.botId },
   });
   await writeAudit(db, { workspaceId: auth.workspaceId, actorType: 'bot', actorId: auth.botId, actorName: auth.bot.displayName, action: 'ticket.create', ticketId, nowMs });
   return { ticketId, ticket };
@@ -158,6 +171,12 @@ async function flagStuck(db, auth, { ticketId, reason, nowMs }) {
   const ref = db.doc(P.ticket(auth.workspaceId, ticketId));
   const snap = await ref.get();
   if (!snap.exists) throw err(404, 'NOT_FOUND', 'Ticket not found');
+  const ticket = snap.data();
+  const statusSnap = await db.doc(P.botStatus(auth.workspaceId, auth.botId)).get();
+  const status = statusSnap.exists ? statusSnap.data() : {};
+  const holds = status.activeTicketId === ticketId || ticket.assigneeBotId === auth.botId;
+  const reviewing = auth.bot.role === 'reviewer' && (status.activeReviewTicketId === ticketId || ticket.status === 'in_review');
+  if (!holds && !reviewing) throw err(403, 'NOT_ASSIGNED', 'Bot must hold the ticket or be reviewing it');
   await ref.set({ stuck: true, stuckReason: String(reason || 'Stuck').slice(0, 240), blocked: true, blockedReason: String(reason || 'Stuck').slice(0, 240), updatedAt: new Date(nowMs) }, { merge: true });
   const ws = await db.doc(P.workspace(auth.workspaceId)).get();
   if (ws.exists) {
