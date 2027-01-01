@@ -8,6 +8,7 @@ const { writeAudit } = require('./audit');
 const { loadHuman, listUserWorkspaces, requireWrite, requireAdmin } = require('./access');
 const { BOARD, assertMove } = require('./workflow');
 const { DEFAULTS, PILOT, pilotRepository } = require('./defaults');
+const github = require('./github');
 
 const err = (status, code, message) => Object.assign(new Error(message), { status, code });
 const clip = (s, n) => String(s || '').trim().slice(0, n);
@@ -259,16 +260,28 @@ async function ticketDetail(db, { workspaceId, uid, ticketId }) {
   const snap = await db.doc(P.ticket(workspaceId, ticketId)).get();
   if (!snap.exists) throw err(404, 'NOT_FOUND', 'Ticket not found');
   const handoffs = await db.collection(P.handoffs(workspaceId, ticketId)).get();
+  const prId = snap.data().currentPrId;
+  const prSnap = prId ? await db.doc(P.pr(workspaceId, prId)).get() : null;
   return {
     ticket: { id: snap.id, ...snap.data() },
     handoffs: handoffs.docs.map((d) => ({ id: d.id, ...d.data() })),
+    pr: prSnap && prSnap.exists ? { id: prSnap.id, ...prSnap.data() } : null,
   };
 }
+
+async function linkPr(db, { workspaceId, uid, name, ticketId, pr, nowMs = Date.now() }) {
+  const member = await loadHuman(db, workspaceId, uid);
+  requireWrite(member);
+  return github.linkPullRequest(db, { workspaceId, actor: { type: 'human', id: uid, name: name || member.displayName }, ticketId, pr, nowMs });
+}
+
+async function approvePrMerge(db, ctx) { return github.approveMerge(db, ctx); }
+async function saveGithubToken(db, ctx) { return github.saveBotGithubToken(db, ctx); }
 
 const ACTIONS = {
   session, bootstrap, setPilotRepo, board, createTicket, updateTicket, moveTicket, setBlocked,
   assignTicket, approveTicket, requestChanges, registerBot, issueKey, revokeKeys,
-  setBotPaused, stopBot, ticketDetail,
+  setBotPaused, stopBot, ticketDetail, linkPr, approvePrMerge, saveGithubToken,
 };
 
 const IDENTITY_FIELDS = ['uid', 'email', 'name', 'emailVerified', 'email_verified', 'nowMs'];

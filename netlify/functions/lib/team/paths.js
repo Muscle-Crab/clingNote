@@ -28,6 +28,9 @@ const leases = (w) => `${workspace(w)}/leases`;
 const lease = (w, leaseId) => `${leases(w)}/${leaseId}`;
 const auditCol = (w) => `${workspace(w)}/audit`;
 const audit = (w, id) => `${auditCol(w)}/${id}`;
+const prs = (w) => `${workspace(w)}/prs`;
+const pr = (w, id) => `${prs(w)}/${id}`;
+const githubToken = (botId) => `botGithubTokens/${botId}`;
 const userWorkspace = (uid, w) => `${COL.userWorkspaces}/${uid}/workspaces/${w}`;
 const leaseSecret = (leaseId) => `${COL.leaseSecrets}/${leaseId}`;
 const apiKey = (hash) => `${COL.apiKeys}/${hash}`;
@@ -41,4 +44,5 @@ module.exports = {
   COL, workspace, members, member, projects, project, tickets, ticket, handoffs,
   botStatusCol, botStatus, pools, pool, leases, lease, userWorkspace, leaseSecret,
   apiKey, pairing, invite, idempotency, outbox, digest, auditCol, audit,
+  prs, pr, githubToken,
 };

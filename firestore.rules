@@ -585,6 +585,10 @@ service cloud.firestore {
         allow read: if teamHumanMember(workspaceId);
         allow write: if false;
       }
+      match /prs/{prId} {
+        allow read: if teamHumanMember(workspaceId);
+        allow write: if false;
+      }
     }
 
     match /botUserWorkspaces/{uid} {
@@ -605,6 +609,7 @@ service cloud.firestore {
     match /botIdempotency/{id} { allow read, write: if false; }
     match /botOutbox/{id} { allow read, write: if false; }
     match /botDigests/{id} { allow read, write: if false; }
+    match /botGithubTokens/{botId} { allow read, write: if false; }
     // ===== ClingNote Team (bot workspace) END =====
 
     // Default deny all other collections
