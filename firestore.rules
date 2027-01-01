@@ -548,6 +548,11 @@ service cloud.firestore {
         && get(path).data.get('type', '') == 'human'
         && get(path).data.get('status', '') == 'active';
     }
+    function teamChannelReadable(workspaceId, channelId) {
+      return !channelId.matches('dm_.*')
+        || (exists(/databases/$(database)/documents/botWorkspaces/$(workspaceId)/channels/$(channelId))
+          && request.auth.uid in get(/databases/$(database)/documents/botWorkspaces/$(workspaceId)/channels/$(channelId)).data.get('participants', []));
+    }
 
     match /botWorkspaces/{workspaceId} {
       allow read: if teamHumanMember(workspaceId);
@@ -590,10 +595,10 @@ service cloud.firestore {
         allow write: if false;
       }
       match /channels/{channelId} {
-        allow read: if teamHumanMember(workspaceId);
+        allow read: if teamHumanMember(workspaceId) && teamChannelReadable(workspaceId, channelId);
         allow write: if false;
         match /messages/{messageId} {
-          allow read: if teamHumanMember(workspaceId);
+          allow read: if teamHumanMember(workspaceId) && teamChannelReadable(workspaceId, channelId);
           allow write: if false;
         }
       }
