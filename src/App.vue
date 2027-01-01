@@ -75,6 +75,11 @@ onMounted(() => { try { onAuthStateChanged(auth, (u) => { uid.value = u ? u.uid 
 onBeforeUnmount(() => mo && mo.disconnect());
 // Returning users who already turned push on get the foreground handler back (never prompts).
 onMounted(() => { try { onAuthStateChanged(auth, (u) => { if (u) resumePush(); }); } catch (e) { /* ignore */ } });
+onMounted(() => {
+  const syncLock = () => { if (uid.value && document.visibilityState === 'visible') import('@/utils/mustDoLock').then((m) => m.syncMustDoLock()).catch(() => {}); };
+  try { onAuthStateChanged(auth, (u) => { if (u) setTimeout(syncLock, 1800); }); } catch (e) { /* ignore */ }
+  document.addEventListener('visibilitychange', syncLock);
+});
 // Calendar sync (Settings, off by default; iOS app only): sync on sign-in and whenever the app comes back to the foreground (throttled).
 const calSync = () => { if (uid.value && document.visibilityState === 'visible') syncCalendarNow(uid.value).catch(() => {}); };
 onMounted(() => { try { onAuthStateChanged(auth, (u) => { if (u) { initCalendarSync(u.uid); setTimeout(calSync, 1500); } }); } catch (e) { /* ignore */ }

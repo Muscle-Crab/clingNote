@@ -97,6 +97,7 @@ public class ClingLockPlugin: CAPPlugin, CAPBridgedPlugin {
         if auth == "approved" { LockShared.defaults?.set(true, forKey: "cn.everApproved") }
         let everApproved = LockShared.defaults?.bool(forKey: "cn.everApproved") ?? false
         call.resolve(["authorization": auth, "everApproved": everApproved, "locked": (st["locked"] as? Bool) ?? false, "until": st["until"] ?? 0,
+                      "label": st["label"] ?? "",
                       "monitoring": DeviceActivityCenter().activities.contains(.clingLock),
                       "selectionCount": s.applicationTokens.count + s.categoryTokens.count + s.webDomainTokens.count])
     }

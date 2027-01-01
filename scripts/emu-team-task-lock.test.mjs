@@ -1,0 +1,82 @@
+// Must-do lock stays owner-scoped. Bot sessions do not create lock state.
+import { createRequire } from 'module';
+const require = createRequire(import.meta.url);
+process.env.GCLOUD_PROJECT = process.env.GCLOUD_PROJECT || 'demo-clingnote-team-lock';
+process.env.FIRESTORE_EMULATOR_HOST = process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080';
+process.env.TEAM_OWNER_UIDS = 'ZZLOCKOwner';
+
+const { getAdmin } = require('../netlify/functions/lib/firebaseAdmin.js');
+const { dispatch } = require('../netlify/functions/lib/team/human.js');
+const botApi = require('../netlify/functions/lib/team/botApi.js');
+const { initializeTestEnvironment, assertFails } = require('@firebase/rules-unit-testing');
+const fs = require('fs');
+const { doc, getDoc, collection, getDocs } = require('firebase/firestore');
+
+const db = getAdmin().firestore();
+const owner = { uid: 'ZZLOCKOwner', email: 'owner@example.test', name: 'Dalton' };
+const results = [];
+const step = async (name, fn) => {
+  try { await fn(); results.push(['PASS', name]); }
+  catch (e) { results.push(['FAIL', name, e && e.message ? e.message : String(e)]); }
+};
+
+const { workspaceId } = await dispatch(db, owner, { action: 'bootstrap' });
+
+await step('must-do personal tasks lock, bot work does not, and done lifts the lock', async () => {
+  await dispatch(db, owner, { action: 'setTaskLock', workspaceId, enabled: true, morningTime: '07:00' });
+  const botTicket = await dispatch(db, owner, { action: 'createTicket', workspaceId, fields: { title: 'Bot work', status: 'ready', important: true } });
+  const issued = await dispatch(db, owner, { action: 'issueKey', workspaceId, botId: 'bot_crabby' });
+  const auth = await botApi.authenticate(db, issued.token);
+  await botApi.route(db, auth, { method: 'POST', path: `/tickets/${botTicket.ticketId}/claim`, body: {}, headers: { 'idempotency-key': 'claim-lock-bot' } });
+  let status = await dispatch(db, owner, { action: 'taskLockStatus', workspaceId });
+  if (status.locked) throw new Error('bot session triggered the must-do lock');
+  const personal = await dispatch(db, owner, { action: 'createPersonal', workspaceId, fields: { title: 'Pay rent', assignee: 'me', mustDo: true } });
+  status = await dispatch(db, owner, { action: 'taskLockStatus', workspaceId });
+  if (!status.locked) throw new Error('open must-do did not lock');
+  const done = await dispatch(db, owner, { action: 'completePersonal', workspaceId, ticketId: personal.ticketId });
+  if (done.locked) throw new Error('finishing the must-do left the lock on');
+  const unlock = await db.collection('botOutbox').where('type', '==', 'task.unlocked').limit(1).get();
+  if (unlock.empty) throw new Error('unlock notification missing');
+});
+
+await step('emergency unlock waits, then lifts the lock', async () => {
+  await dispatch(db, owner, { action: 'createPersonal', workspaceId, fields: { title: 'Call bank', assignee: 'me', mustDo: true } });
+  try {
+    await dispatch(db, owner, { action: 'emergencyUnlock', workspaceId, waitedSec: 5 });
+    throw new Error('emergency unlock skipped the wait');
+  } catch (e) {
+    if (e.code !== 'WAIT_REQUIRED') throw e;
+  }
+  const opened = await dispatch(db, owner, { action: 'emergencyUnlock', workspaceId, waitedSec: 30 });
+  if (opened.locked) throw new Error('emergency unlock did not lift');
+});
+
+await step('unfinished must-dos roll to today', async () => {
+  const { rolloverMustDos } = require('../netlify/functions/lib/team/taskLock.js');
+  const leftover = await dispatch(db, owner, { action: 'createPersonal', workspaceId, fields: { title: 'Yesterday chore', assignee: 'me', mustDo: true, dueDate: '2026-12-31' } });
+  const moved = await rolloverMustDos(db, workspaceId, Date.parse('2027-01-01T12:00:00Z'));
+  if (!moved.includes(leftover.ticketId)) throw new Error('unfinished must-do did not roll to today');
+  const list = await dispatch(db, owner, { action: 'listPersonal', workspaceId, today: '2027-01-01' });
+  if (!list.today.some((t) => t.id === leftover.ticketId)) throw new Error('rolled must-do missing from today');
+});
+
+await step('task lock records stay unreadable from clients', async () => {
+  await db.doc('botTaskLocks/ZZLOCKOwner').set({ uid: 'ZZLOCKOwner', emergencyUntil: Date.now() + 1000 });
+  const env = await initializeTestEnvironment({
+    projectId: process.env.GCLOUD_PROJECT,
+    firestore: {
+      host: process.env.FIRESTORE_EMULATOR_HOST.split(':')[0],
+      port: Number(process.env.FIRESTORE_EMULATOR_HOST.split(':')[1] || 8080),
+      rules: fs.readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8'),
+    },
+  });
+  const ownerDb = env.authenticatedContext(owner.uid).firestore();
+  await assertFails(getDoc(doc(ownerDb, 'botTaskLocks', owner.uid)));
+  await assertFails(getDocs(collection(ownerDb, 'botTaskLocks')));
+  await env.cleanup();
+});
+
+const failed = results.filter((r) => r[0] === 'FAIL');
+for (const row of results) console.log(row.join(' | '));
+console.log(`${results.length - failed.length} passed`);
+if (failed.length) process.exit(1);

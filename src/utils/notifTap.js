@@ -16,7 +16,10 @@ export const installNotificationTaps = ({ router: r, authReady, oneSignal, local
   Promise.all([r.isReady(), authReady || Promise.resolve()]).then(() => { ready = true; go(); }).catch(() => { ready = true; go(); });
   try {
     if (oneSignal && oneSignal.Notifications && oneSignal.Notifications.addEventListener) {
-      oneSignal.Notifications.addEventListener('click', (ev) => { const x = (ev && ev.notification) || {}; handleNotificationTap({ launchURL: x.launchURL, additionalData: x.additionalData, title: x.title, body: x.body }); });
+      oneSignal.Notifications.addEventListener('click', (ev) => { const x = (ev && ev.notification) || {}; const data = x.additionalData || {}; if (data.type === 'team.task_unlock') import('@/utils/mustDoLock').then((m) => m.liftMustDoLock()).catch(() => {}); handleNotificationTap({ launchURL: x.launchURL, additionalData: x.additionalData, title: x.title, body: x.body }); });
+      if (oneSignal.Notifications.addEventListener) {
+        oneSignal.Notifications.addEventListener('foregroundWillDisplay', (ev) => { const data = (ev && ev.notification && ev.notification.additionalData) || {}; if (data.type === 'team.task_unlock') import('@/utils/mustDoLock').then((m) => m.liftMustDoLock()).catch(() => {}); });
+      }
     }
   } catch (e) { /* plugin missing */ }
   try {

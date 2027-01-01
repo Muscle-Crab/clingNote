@@ -125,7 +125,7 @@ async function listPersonal(db, { workspaceId, uid, today }) {
   const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
     .filter((t) => isPersonalTicket(t) && canAccessTicket({ type: 'human', id: uid }, t));
   return {
-    today: items.filter((t) => bucketOf(t, day) === 'today'),
+    today: items.filter((t) => bucketOf(t, day) === 'today').sort((a, b) => ((b.mustDo || b.important) ? 1 : 0) - ((a.mustDo || a.important) ? 1 : 0) || (a.rank || 0) - (b.rank || 0)),
     upcoming: items.filter((t) => bucketOf(t, day) === 'upcoming'),
     backlog: items.filter((t) => bucketOf(t, day) === 'backlog'),
   };
@@ -142,7 +142,7 @@ async function createPersonal(db, { workspaceId, uid, name, fields, nowMs = Date
       labels: ['personal'], status: 'backlog', dueDate: fields.dueDate || null,
       assigneeHumanUid: fields.assignee === 'crabby' ? null : uid,
       assigneeBotId: fields.assignee === 'crabby' ? 'bot_crabby' : null,
-      reporterId: uid, repo: '',
+      reporterId: uid, repo: '', important: !!fields.important, mustDo: !!fields.mustDo || !!fields.important,
     },
   });
   await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: 'personal.create', ticketId, nowMs });
@@ -176,7 +176,7 @@ async function acceptImport(db, { workspaceId, uid, name, importId, accepted, no
   for (const item of picks) {
     created.push(await createPersonal(db, {
       workspaceId, uid, name, nowMs,
-      fields: { title: item.title, goal: item.goal || item.title, dueDate: null, assignee: item.assignee || 'me' },
+      fields: { title: item.title, goal: item.goal || item.title, dueDate: null, assignee: item.assignee || 'me', mustDo: !!item.mustDo, important: !!item.important },
     }));
   }
   await ref.set({ status: 'accepted', acceptedCount: created.length, updatedAt: new Date(nowMs) }, { merge: true });

@@ -20,6 +20,12 @@ async function deliverPending(db, { env, send, nowMs }) {
   for (const doc of snap.docs) {
     const row = doc.data();
     if (!row.recipientUid) continue;
+    if (row.type === 'task.unlocked') {
+      await send({
+        app_id: env.ONESIGNAL_APP_ID, include_aliases: { external_id: [row.recipientUid] },
+        target_channel: 'push', content_available: true, data: { type: 'team.task_unlock', ticketId: row.ticketId || null },
+      });
+    }
     await sendPush({ env, send, uid: row.recipientUid, title: row.title, message: row.body });
     await doc.ref.set({ status: 'sent', updatedAt: new Date(nowMs) }, { merge: true });
     sent += 1;
