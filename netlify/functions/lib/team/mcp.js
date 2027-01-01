@@ -9,20 +9,24 @@ const INSTRUCTIONS = [
   'When the work is ready, call submit_for_review so a different bot can review.',
   'Respect the ticket outOfScope and stopIf fields. If you hit a stop condition, call flag_stuck instead of continuing.',
   'Heartbeat with heartbeat while you hold a lease.',
+  'Tickets may name any project, or none. Filter with list_tickets project.',
+  'Comment with comment_on_ticket, @mention another bot, hand off with handoff, or ask_for_help.',
   'Connect to ClingNote at https://clingnote.netlify.app/mcp using your own name.',
 ].join(' ');
 
 const TOOLS = [
   { name: 'get_me', description: 'Return this bot identity, scopes, and live status.', inputSchema: { type: 'object', properties: {} } },
   { name: 'get_current_ticket', description: 'Read the ticket this bot currently holds, plus the latest handoff note.', inputSchema: { type: 'object', properties: {} } },
-  { name: 'list_tickets', description: 'List workspace tickets. Optional status or important filter.', inputSchema: { type: 'object', properties: { status: { type: 'string' }, important: { type: 'boolean' } } } },
+  { name: 'list_tickets', description: 'List workspace tickets. Optional status, important, or project filter. Project is a free-form name or link.', inputSchema: { type: 'object', properties: { status: { type: 'string' }, important: { type: 'boolean' }, project: { type: 'string' } } } },
   { name: 'get_ticket', description: 'Read one ticket and its handoff notes.', inputSchema: { type: 'object', properties: { ticketId: { type: 'string' } }, required: ['ticketId'] } },
   { name: 'claim_next', description: 'Claim the next eligible Ready ticket.', inputSchema: { type: 'object', properties: { idempotencyKey: { type: 'string' } }, required: ['idempotencyKey'] } },
   { name: 'claim_ticket', description: 'Claim one Ready ticket by id.', inputSchema: { type: 'object', properties: { ticketId: { type: 'string' }, idempotencyKey: { type: 'string' } }, required: ['ticketId', 'idempotencyKey'] } },
   { name: 'heartbeat', description: 'Renew the current lease.', inputSchema: { type: 'object', properties: { leaseId: { type: 'string' }, attempt: { type: 'number' }, fencingToken: { type: 'string' } }, required: ['leaseId', 'attempt', 'fencingToken'] } },
-  { name: 'handoff', description: 'Write done/next/blockers notes and release the ticket.', inputSchema: { type: 'object', properties: { leaseId: { type: 'string' }, attempt: { type: 'number' }, fencingToken: { type: 'string' }, idempotencyKey: { type: 'string' }, done: { type: 'string' }, next: { type: 'string' }, blockers: { type: 'string' } }, required: ['leaseId', 'attempt', 'fencingToken', 'idempotencyKey', 'done', 'next'] } },
+  { name: 'handoff', description: 'Write done/next/blockers notes and release the ticket. Optional toBotId hands the ticket to another bot and wakes them.', inputSchema: { type: 'object', properties: { leaseId: { type: 'string' }, attempt: { type: 'number' }, fencingToken: { type: 'string' }, idempotencyKey: { type: 'string' }, done: { type: 'string' }, next: { type: 'string' }, blockers: { type: 'string' }, toBotId: { type: 'string' } }, required: ['leaseId', 'attempt', 'fencingToken', 'idempotencyKey', 'done', 'next'] } },
+  { name: 'comment_on_ticket', description: 'Comment on a ticket. @mention another bot by name to wake them.', inputSchema: { type: 'object', properties: { ticketId: { type: 'string' }, text: { type: 'string' } }, required: ['ticketId', 'text'] } },
+  { name: 'ask_for_help', description: 'Ask another bot for help on a ticket. Mentions and wakes that bot.', inputSchema: { type: 'object', properties: { ticketId: { type: 'string' }, toBotId: { type: 'string' }, reason: { type: 'string' } }, required: ['ticketId', 'toBotId'] } },
   { name: 'update_ticket', description: 'Update the claimed ticket. Use submit_for_review when the finished work is ready.', inputSchema: { type: 'object', properties: { ticketId: { type: 'string' }, leaseId: { type: 'string' }, attempt: { type: 'number' }, fencingToken: { type: 'string' }, patch: { type: 'object' } }, required: ['ticketId', 'leaseId', 'attempt', 'fencingToken', 'patch'] } },
-  { name: 'create_ticket', description: 'Create a backlog or Ready ticket.', inputSchema: { type: 'object', properties: { fields: { type: 'object' } }, required: ['fields'] } },
+  { name: 'create_ticket', description: 'Create a backlog or Ready ticket. Optional project name and https links to any repo, doc, or App Store page.', inputSchema: { type: 'object', properties: { fields: { type: 'object' } }, required: ['fields'] } },
   { name: 'flag_stuck', description: 'Flag Dalton that this ticket is stuck.', inputSchema: { type: 'object', properties: { ticketId: { type: 'string' }, reason: { type: 'string' } }, required: ['ticketId', 'reason'] } },
   { name: 'submit_for_review', description: 'Submit held work for review by a different bot.', inputSchema: { type: 'object', properties: { ticketId: { type: 'string' }, leaseId: { type: 'string' }, attempt: { type: 'number' }, fencingToken: { type: 'string' }, done: { type: 'string' }, next: { type: 'string' } }, required: ['ticketId', 'leaseId', 'attempt', 'fencingToken'] } },
   { name: 'record_test_results', description: 'Record required test results for the current review round.', inputSchema: { type: 'object', properties: { ticketId: { type: 'string' }, summary: { type: 'string' }, passed: { type: 'boolean' } }, required: ['ticketId', 'summary'] } },
@@ -45,7 +49,9 @@ async function callTool(db, auth, name, args = {}, nowMs = Date.now()) {
   if (name === 'claim_next') return botApi.route(db, auth, { method: 'POST', path: '/tickets/claim-next', body: args, nowMs, headers: { 'idempotency-key': args.idempotencyKey } });
   if (name === 'claim_ticket') return botApi.route(db, auth, { method: 'POST', path: `/tickets/${args.ticketId}/claim`, body: args, nowMs, headers: { 'idempotency-key': args.idempotencyKey } });
   if (name === 'heartbeat') return botApi.route(db, auth, { method: 'POST', path: '/heartbeat', body: args, nowMs, headers: {} });
-  if (name === 'handoff') return botApi.route(db, auth, { method: 'POST', path: '/handoff', body: { ...args, handoff: { done: args.done, next: args.next, blockers: args.blockers || '' } }, nowMs, headers: { 'idempotency-key': args.idempotencyKey } });
+  if (name === 'handoff') return botApi.route(db, auth, { method: 'POST', path: '/handoff', body: { ...args, handoff: { done: args.done, next: args.next, blockers: args.blockers || '', toBotId: args.toBotId } }, nowMs, headers: { 'idempotency-key': args.idempotencyKey } });
+  if (name === 'comment_on_ticket') return botApi.route(db, auth, { method: 'POST', path: `/tickets/${args.ticketId}/comments`, body: { text: args.text }, nowMs, headers: {} });
+  if (name === 'ask_for_help') return botApi.route(db, auth, { method: 'POST', path: `/tickets/${args.ticketId}/help`, body: { toBotId: args.toBotId, reason: args.reason }, nowMs, headers: {} });
   if (name === 'update_ticket') return botApi.route(db, auth, { method: 'POST', path: `/tickets/${args.ticketId}`, body: args, nowMs, headers: {} });
   if (name === 'create_ticket') return botApi.route(db, auth, { method: 'POST', path: '/tickets', body: args, nowMs, headers: {} });
   if (name === 'flag_stuck') return botApi.route(db, auth, { method: 'POST', path: `/tickets/${args.ticketId}/stuck`, body: args, nowMs, headers: {} });

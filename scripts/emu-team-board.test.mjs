@@ -28,11 +28,11 @@ await step('bootstrap creates workspace, project, and the four pilot bots', asyn
   if (names.slice().sort().join(',') !== 'Ad,Crabby,Ian,Nori') throw new Error('pilot bots missing: ' + names.join(','));
   const crabby = board.members.find((m) => m.id === 'bot_crabby');
   if (!crabby || crabby.avatarShape !== 'star' || crabby.avatarColor !== 'red') throw new Error('Crabby default look missing');
-  if ((board.workspace.pilot && board.workspace.pilot.repository) !== 'Muscle-Crab/clingNote') {
-    throw new Error('default pilot repo should be Muscle-Crab/clingNote');
+  if ((board.workspace.pilot && board.workspace.pilot.repository)) {
+    throw new Error('default workspace repo should be empty');
   }
-  const changed = await dispatch(db, owner, { action: 'setPilotRepo', workspaceId: created.workspaceId, repository: 'Muscle-Crab/clingNote' });
-  if (changed.repository !== 'Muscle-Crab/clingNote') throw new Error('pilot repo was not stored');
+  const changed = await dispatch(db, owner, { action: 'setPilotRepo', workspaceId: created.workspaceId, repository: 'https://gitlab.com/example/app' });
+  if (changed.repository !== 'https://gitlab.com/example/app') throw new Error('optional repo URL was not stored');
   globalThis.__ws = created.workspaceId;
 });
 

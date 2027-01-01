@@ -278,6 +278,35 @@ async function markWakeFailed(db, jobRef, row, error, nowMs, exhausted) {
   });
 }
 
+async function notifyMention(db, { workspaceId, botId, ticketId, nowMs = Date.now(), reason = 'mention' }) {
+  if (!botId) return { skipped: true };
+  const botSnap = await db.doc(P.member(workspaceId, botId)).get();
+  if (!botSnap.exists || botSnap.data().type !== 'bot') return { skipped: true };
+  const wakeUrl = botSnap.data().wakeUrl;
+  if (!wakeUrl) return { skipped: true, reason: 'no-wake-url' };
+  const secret = await loadSecret(db, botId, nowMs);
+  const base = await ticketPayload(db, workspaceId, ticketId);
+  const payload = { ...base, type: reason === 'handoff' ? 'handoff' : reason === 'help' ? 'help' : 'mention' };
+  let result;
+  try {
+    await assertWakeUrl(wakeUrl);
+    result = await deliverWithRetry(wakeUrl, secret, payload);
+  } catch (e) {
+    result = { ok: false, attempts: 1, error: e.message || 'wake URL rejected' };
+  }
+  if (!result.ok) {
+    const attempts = result.attempts || RETRY_DELAYS_MS.length;
+    const exhausted = attempts >= MAX_WAKE_ATTEMPTS;
+    const jobRef = db.doc(`${P.COL.wakeJobs}/${workspaceId}_${botId}_${ticketId || 'mention'}_${nowMs}`);
+    await jobRef.set({
+      workspaceId, botId, ticketId: ticketId || 'mention', wakeUrl, payload,
+      status: exhausted ? 'failed' : 'pending', attempts, lastError: result.error,
+      createdAt: new Date(nowMs), updatedAt: new Date(nowMs),
+    });
+  }
+  return result;
+}
+
 async function notifyAssignment(db, { workspaceId, botId, ticketId, nowMs = Date.now(), test = false }) {
   if (!botId) return { skipped: true };
   const botSnap = await db.doc(P.member(workspaceId, botId)).get();
@@ -376,6 +405,6 @@ async function retryPending(db, nowMs = Date.now()) {
 
 module.exports = {
   RETRY_DELAYS_MS, MAX_WAKE_ATTEMPTS, WAKE_TIMEOUT_MS,
-  assertWakeUrl, isBlockedAddress, setLookup, signBody, claimLink, notifyAssignment, resolvePinnedWake, pinnedLookup,
+  assertWakeUrl, isBlockedAddress, setLookup, signBody, claimLink, notifyAssignment, notifyMention, resolvePinnedWake, pinnedLookup,
   setWakeUrl, testWake, retryPending,
 };

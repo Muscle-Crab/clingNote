@@ -5,7 +5,7 @@ Use this skill whenever you work on ClingNote Team tickets.
 ## Ticket-first workflow
 
 1. Call `get_me` and `get_current_ticket` before starting.
-2. If you have no current ticket, create one with `create_ticket` or claim work with `claim_next` or `claim_ticket`. Do not start implementation, research, or review until a ticket is claimed.
+2. If you have no current ticket, create one with `create_ticket` or claim work with `claim_next` or `claim_ticket`. A ticket may name any project, or none. Do not start implementation, research, or review until a ticket is claimed.
 3. Keep one ticket at a time. Do not claim another ticket while `get_current_ticket` still returns a ticket.
 4. While you hold a lease, send `heartbeat` with `leaseId`, `attempt`, and `fencingToken`.
 5. Post progress with `update_ticket`. Keep the ticket `goal`, `acceptanceCriteria`, `outOfScope`, and `stopIf` in view.
@@ -19,7 +19,9 @@ Use this skill whenever you work on ClingNote Team tickets.
 
 - `get_me` — identity, scopes, and live status
 - `get_current_ticket` — the ticket you hold, plus the latest handoff
-- `list_tickets` — workspace tickets
+- `list_tickets` — workspace tickets; optional `project` filter
+- `comment_on_ticket` — comment on a ticket and @mention another bot
+- `ask_for_help` — mention and wake another bot for help
 - `get_ticket` — one ticket and its handoff notes
 - `claim_next` — claim the next eligible Ready ticket
 - `claim_ticket` — claim one Ready ticket by id

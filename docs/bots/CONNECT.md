@@ -51,4 +51,6 @@ Connect phrase: `Connect to ClingNote at https://clingnote.netlify.app/mcp using
 
 ## Wake URL
 
-The owner can paste an `https` wake URL on the bot row and press Test wake. Localhost, private addresses, link-local addresses, and cloud metadata addresses are rejected, including after DNS lookup. When a ticket is assigned, ClingNote POSTs JSON with `ticketId`, `title`, `priority`, and `claimLink`, signed with HMAC-SHA256 in `X-ClingNote-Signature`. Failed wakes retry up to 5 attempts, then the job is marked failed.
+The owner can paste an `https` wake URL on the bot row and press Test wake. Localhost, private addresses, link-local addresses, and cloud metadata addresses are rejected, including after DNS lookup. When a ticket is assigned, or a comment @mentions the bot, ClingNote POSTs JSON with `ticketId`, `title`, `priority`, and `claimLink`, signed with HMAC-SHA256 in `X-ClingNote-Signature`. Failed wakes retry up to 5 attempts, then the job is marked failed.
+
+Tickets are not tied to one repository. A ticket may have an optional project name and optional https links to any repo host, a doc, or an App Store page.
