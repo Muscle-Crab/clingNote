@@ -223,8 +223,8 @@ async function route(db, auth, { method, path, query, body, headers, nowMs = Dat
     });
   }
   if (method === 'POST' && p === '/prs/sync') {
-    requireScope(auth.scopes, 'prs:read');
-    return github.syncPullRequest(db, { workspaceId: auth.workspaceId, prId: body.prId, snapshot: body.snapshot || body, nowMs });
+    requireScope(auth.scopes, 'prs:write');
+    return github.syncPullRequest(db, { workspaceId: auth.workspaceId, prId: body.prId, snapshot: body.snapshot || body, botId: auth.botId, nowMs });
   }
   throw err(404, 'NOT_FOUND', 'Unknown bot route');
 }
