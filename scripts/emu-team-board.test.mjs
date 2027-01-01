@@ -128,7 +128,7 @@ await step('review cap and approvals', async () => {
   });
   await botApi.route(db, ad, {
     method: 'POST', path: `/tickets/${globalThis.__ticket}/test-results`,
-    body: { summary: 'Board tests passed', passed: true }, headers: {},
+    body: { summary: 'Board tests passed', command: 'npm test', passed: true }, headers: {},
   });
   await botApi.route(db, ad, { method: 'POST', path: `/tickets/${globalThis.__ticket}/approve-review`, headers: {} });
   await dispatch(db, owner, { action: 'approveTicket', workspaceId: globalThis.__ws, ticketId: globalThis.__ticket });
