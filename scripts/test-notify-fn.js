@@ -23,6 +23,7 @@ const { buildPayload, authHeader } = require(path.join(__dirname, '../netlify/fu
     assert.throws(() => buildPayload({ appId: 'a', uid: 'u', message: '  ' }));
     const p = buildPayload({ appId: 'a', uid: 'u', message: 'x'.repeat(999), sendAfter: new Date(Date.now() + 3600e3).toISOString(), url: 'https://evil.example/x' });
     assert.equal(p.contents.en.length, 300); assert.ok(p.send_after); assert.equal(p.url, undefined);
+    assert.equal(buildPayload({ appId: 'a', uid: 'u', message: 'Team', url: 'https://clingnote.netlify.app/team' }).url, 'https://clingnote.netlify.app/team');
     assert.throws(() => buildPayload({ appId: 'a', uid: 'u', message: 'x', sendAfter: new Date(Date.now() + 40 * 86400e3).toISOString() }));
   });
   await t('v2 keys use Key scheme', async () => { assert.equal(authHeader('os_v2_app_x'), 'Key os_v2_app_x'); });

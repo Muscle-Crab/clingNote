@@ -29,7 +29,7 @@ const buildPayload = ({ appId, uid, kind = 'self', title, message, sendAfter, ur
     if (t.getTime() > Date.now() + 30 * 86400000) throw Object.assign(new Error('sendAfter too far'), { status: 400 });
     if (t.getTime() > Date.now()) body.send_after = t.toISOString();
   }
-  if (url && /^https:\/\/clingnot\.netlify\.app\//.test(url)) body.url = url;
+  if (url && /^https:\/\/(clingnot|clingnote)\.netlify\.app\//.test(url)) body.url = url;
   if (iosSound(sound)) body.ios_sound = sound; // OneSignal -> APNs aps.sound
   return body;
 };
