@@ -9,3 +9,5 @@ exports.handler = async () => {
   const delivery = await deliverOutbox(db);
   return { statusCode: 200, body: JSON.stringify({ ok: true, workspaces: result.length, delivery }) };
 };
+
+exports.deliverOutbox = deliverOutbox;

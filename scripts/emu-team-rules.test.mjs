@@ -264,7 +264,7 @@ await step('lease expiry returns the ticket and rejects late fencing writes', as
   if (after.status !== 'expired') throw new Error('fencing secret still active');
   if (secret.fencingTokenHash === 'ignored') throw new Error('unexpected secret');
   const start = (await db.doc(`botOutbox/${WS}_t1_start_1`).get()).data();
-  if (!start || start.channel !== 'digest') throw new Error('start event should go to the daily digest');
+  if (!start || start.channel !== 'alert' || start.status !== 'pending') throw new Error('start event should send as an immediate alert');
   const exp = (await db.doc(`botOutbox/${WS}_t1_expire_1`).get()).data();
   if (!exp) throw new Error('expiry outbox record missing');
 });
