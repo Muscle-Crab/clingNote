@@ -29,6 +29,8 @@ pnpm-debug.log*
 .netlify
 netlify/functions/serviceAccountKey.json
 firestore-debug.log
+firebase-debug.log
+ui-debug.log
 
 # local secrets (never commit)
 .secrets/

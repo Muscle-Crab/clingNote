@@ -8,6 +8,13 @@ for (const [f, s] of src) {
   ok(!s.includes('api.openai.com'), `${f}: no direct OpenAI call`);
   ok(!/sk-[A-Za-z0-9]{20,}/.test(s), `${f}: no hardcoded secret-looking key`);
   ok(!/updateDoc\([^)]*users[^)]*\)\s*,\s*\{[^}]*\bcredits\s*:/.test(s), `${f}: no client credits update`);
+  if (f !== 'src/services/fileStorage.js') ok(!/from ['"]firebase\/storage['"]/.test(s), `${f}: storage SDK only in services/fileStorage.js`);
+}
+const fnRoot = path.join(root, 'netlify/functions');
+const walkSkipModules = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => e.name === 'node_modules' ? [] : e.isDirectory() ? walkSkipModules(path.join(d, e.name)) : [path.join(d, e.name)]);
+for (const f of walkSkipModules(fnRoot).filter((p) => p.endsWith('.js'))) {
+  const rel = path.relative(root, f); const s = fs.readFileSync(f, 'utf8');
+  if (rel !== 'netlify/functions/lib/fileStorageAdmin.js') ok(!/admin\.storage\(/.test(s), `${rel}: Admin Storage only in lib/fileStorageAdmin.js`);
 }
 const R = fs.readFileSync(path.join(root, 'firestore.rules.tight'), 'utf8');
 ok(!/allow [a-z, ]+: if true;/.test(R), 'no public (unauthenticated) access');

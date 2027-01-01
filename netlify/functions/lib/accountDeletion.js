@@ -2,15 +2,16 @@
 // Pure plan + executor so the logic is unit-testable with fakes (scripts/test-delete-account-fn.js). No secrets are read here
 // except the optional Apple Sign-in key used for token revocation (APPLE_TEAM_ID, APPLE_KEY_ID, APPLE_PRIVATE_KEY, APPLE_CLIENT_ID).
 const crypto = require('crypto');
+const { storagePathFromUrl, keyFromAttachment, isOwnedStoragePath, userStoragePrefixes, removeOwnedObject, deletePrefix } = require('./fileStorageAdmin');
 
 const UID_RE = /^[A-Za-z0-9]{6,128}$/;
 // Doc-id ownership model of the app (see firestore.rules):
 const DOC_COLLECTIONS = ['publicProfiles', 'streaks', 'userSettings', 'userRanks', 'badges', 'discipline']; // id === uid
 const PREFIX_COLLECTIONS = ['weeklyRoutines', 'wontDoTasks', 'dailyReports'];                               // id === `${uid}_...`
 const FIELD_COLLECTIONS = [['posts', 'userId'], ['rooms', 'user_id'], ['meals', 'userId'], ['icsTokens', 'uid']];
-// meal photos are saved as mealImages/${uid}_..., community uploads as uploads/${uid}_... (older uploads have no uid in the name -> removed through the
-// user's posts' mediaUrl, see 'postMedia')
-const STORAGE_PREFIXES = (uid) => [`avatars/${uid}`, `task_images/${uid}_`, `task_files/${uid}_`, `mealImages/${uid}_`, `uploads/${uid}_`];
+// New files live under users/${uid}/. Legacy objects are mealImages/${uid}_..., uploads/${uid}_..., etc.
+// Older Room uploads with no uid in the name are removed through the user's posts, and only when the path is owned by uid.
+const STORAGE_PREFIXES = (uid) => userStoragePrefixes(uid);
 const ONESIGNAL_APP_ID = 'fc206a71-7d65-4cfa-b8b2-0c10548e1476'; // public id (same as the client); override with ONESIGNAL_APP_ID
 
 const monthKeys = (now = new Date(), from = '2024-01') => {
@@ -50,8 +51,6 @@ const scrubPostData = (data, uid) => {
   if (dropRead) changed = true;
   return changed ? { update: out, dropReadComments: dropRead } : null;
 };
-// Storage object path from a Firebase download URL (https://firebasestorage.googleapis.com/v0/b/<bucket>/o/<encoded path>?alt=media...)
-const storagePathFromUrl = (url) => { try { const m = /\/o\/([^?]+)/.exec(String(url || '')); return m ? decodeURIComponent(m[1]) : null; } catch (e) { return null; } };
 
 // Real executor on top of firebase-admin. Each step is independent; failures are collected, never swallowed silently.
 const makeAdminIo = (admin, bucketName) => {
@@ -82,11 +81,13 @@ const makeAdminIo = (admin, bucketName) => {
     postMedia: async (uid) => {
       const snap = await db.collection('posts').where('userId', '==', uid).get();
       for (const d of snap.docs) {
-        const path = storagePathFromUrl(d.data().mediaUrl);
-        if (path && path.startsWith('uploads/')) { try { await admin.storage().bucket(bucketName).file(path).delete({ ignoreNotFound: true }); } catch (e) { if (e.code !== 404) throw e; } }
+        const data = d.data() || {};
+        const path = keyFromAttachment(data.mediaRef) || keyFromAttachment(data.mediaUrl);
+        // Never delete another user's object just because this post pointed at their URL.
+        if (path) await removeOwnedObject(admin, bucketName, path, uid);
       }
     },
-    storagePrefix: (prefix) => admin.storage().bucket(bucketName).deleteFiles({ prefix, force: true }),
+    storagePrefix: (prefix) => deletePrefix(admin, bucketName, prefix),
     readUser: async (uid) => { const s = await db.doc(`users/${uid}`).get(); return s.exists ? s.data() : null; },
   };
 };
@@ -161,4 +162,4 @@ const revokeAppleToken = async (authorizationCode, { env = process.env, fetchImp
   } catch (e) { return 'failed'; }
 };
 
-module.exports = { scrubPostData, storagePathFromUrl, deleteOneSignalUser, deleteRevenueCatSubscriber, UID_RE, buildDeletionPlan, makeAdminIo, runPlan, revokeAppleToken, appleConfig, appleClientSecret, monthKeys, STORAGE_PREFIXES };
+module.exports = { scrubPostData, storagePathFromUrl, isOwnedStoragePath, deleteOneSignalUser, deleteRevenueCatSubscriber, UID_RE, buildDeletionPlan, makeAdminIo, runPlan, revokeAppleToken, appleConfig, appleClientSecret, monthKeys, STORAGE_PREFIXES };
