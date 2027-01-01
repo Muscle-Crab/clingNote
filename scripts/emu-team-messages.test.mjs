@@ -31,8 +31,9 @@ await step('owner and Crabby can talk in #general with mentions and an attachmen
   await botApi.route(db, auth, { method: 'POST', path: '/messages', body: { channelId: 'general', text: 'On it @Dalton' }, headers: {} });
   const listed = await dispatch(db, owner, { action: 'listMessages', workspaceId, channelId: 'general' });
   if (listed.messages.length < 2) throw new Error('missing messages');
-  if (!listed.messages[0].mentions.includes('bot_crabby')) throw new Error('mention missing');
-  if (!listed.messages[0].attachments.length) throw new Error('attachment missing');
+  const hello = listed.messages.find((m) => m.text === 'Hello @Crabby');
+  if (!hello || !hello.mentions.includes('bot_crabby')) throw new Error('mention missing');
+  if (!hello.attachments.length) throw new Error('attachment missing');
 });
 
 await step('ticket channel and DM stay separate from #general', async () => {
