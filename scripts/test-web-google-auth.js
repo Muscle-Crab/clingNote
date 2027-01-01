@@ -167,5 +167,13 @@ async function loginReturn(opts = {}) {
   const proxy = toml.indexOf('from = "/__/auth/*"');
   assert(proxy >= 0 && proxy < toml.indexOf('from = "/*"'));
   assert(toml.includes('to = "https://clingnote-463b4.firebaseapp.com/__/auth/:splat"'));
+  assert(!toml.includes('from = "/__/firebase/*"'), 'do not proxy init.json to Firebase Hosting; that URL 404s');
+  const init = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'public/__/firebase/init.json'), 'utf8'));
+  const cfg = fs.readFileSync(path.join(__dirname, '..', 'src/firebaseConfig.js'), 'utf8');
+  for (const key of ['apiKey', 'projectId', 'storageBucket', 'messagingSenderId', 'appId']) {
+    assert(init[key], key);
+    assert(cfg.includes(init[key]), key + ' matches firebaseConfig');
+  }
+  assert.strictEqual(init.authDomain, 'clingnote-463b4.firebaseapp.com');
   console.log('test-web-google-auth: ok');
 })().catch(e => { console.error(e); process.exit(1); });
