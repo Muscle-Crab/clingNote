@@ -264,6 +264,19 @@ async function route(db, auth, { method, path, query, body, headers, nowMs = Dat
   const claimOne = /^\/tickets\/([^/]+)\/claim$/.exec(p);
   if (method === 'POST' && claimOne) return claimTicket(db, auth, { ticketId: claimOne[1], idempotencyKey: idem, nowMs });
   if (method === 'POST' && p === '/heartbeat') return heartbeat(db, auth, { leaseId, attempt, fencingToken, nowMs });
+  if (method === 'POST' && p === '/checkpoint') {
+    requireScope(auth.scopes, 'tickets:write');
+    return claims.checkpoint(db, {
+      workspaceId: auth.workspaceId, botId: auth.botId,
+      ticketId: (body && body.ticketId) || null, leaseId, attempt, fencingToken,
+      done: body && body.done, next: body && body.next, lastCommit: body && body.lastCommit,
+      openQuestions: body && body.openQuestions, branch: body && body.branch, nowMs,
+    });
+  }
+  if (method === 'POST' && p === '/resume') {
+    requireScope(auth.scopes, 'tickets:claim');
+    return claims.resumeTicket(db, { workspaceId: auth.workspaceId, botId: auth.botId, ticketId: body && body.ticketId, nowMs });
+  }
   if (method === 'POST' && p === '/handoff') return handoff(db, auth, { leaseId, attempt, fencingToken, idempotencyKey: idem, note: body && (body.handoff || body), nowMs });
   const patch = /^\/tickets\/([^/]+)$/.exec(p);
   if ((method === 'PATCH' || method === 'POST') && patch && body && body.patch) {
