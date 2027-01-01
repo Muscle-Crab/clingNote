@@ -50,8 +50,8 @@ await model.createWorkspace(db, { workspaceId: WS, name: 'Pilot', ownerUid: OWNE
 await model.addHumanMember(db, { workspaceId: WS, uid: MEMBER, displayName: 'Member', role: 'member', nowMs: now });
 await model.createWorkspace(db, { workspaceId: WS2, name: 'Other', ownerUid: OTHER_OWNER, ownerName: 'Other', nowMs: now });
 await model.createProject(db, { workspaceId: WS, projectId: 'cn', key: 'CN', name: 'ClingNote', repository: 'Muscle-Crab/clingNote', nowMs: now });
-await model.addBotMember(db, { workspaceId: WS, botId: 'bot_general', ownerUid: OWNER, displayName: 'General', accountId: 'acct-a', nowMs: now });
-await model.addBotMember(db, { workspaceId: WS, botId: 'bot_helper', ownerUid: OWNER, displayName: 'Helper', accountId: 'acct-b', nowMs: now });
+await model.addBotMember(db, { workspaceId: WS, botId: 'bot_crabby', ownerUid: OWNER, displayName: 'Crabby', accountId: 'acct-a', nowMs: now });
+await model.addBotMember(db, { workspaceId: WS, botId: 'bot_peer', ownerUid: OWNER, displayName: 'Peer', accountId: 'acct-b', nowMs: now });
 
 const ticketFields = (title, extra = {}) => ({
   title, goal: 'Ship it', acceptanceCriteria: ['works'], outOfScope: 'Nothing else',
@@ -61,13 +61,13 @@ await model.createTicket(db, { workspaceId: WS, ticketId: 't1', projectId: 'cn',
 await model.createTicket(db, { workspaceId: WS, ticketId: 't2', projectId: 'cn', fields: ticketFields('Two'), nowMs: now + 1 });
 await model.createTicket(db, { workspaceId: WS, ticketId: 't3', projectId: 'cn', fields: ticketFields('Three'), nowMs: now + 2 });
 
-const issued = await tokens.issueApiKey(db, { workspaceId: WS, botId: 'bot_general', ownerUid: OWNER, scopes: ['tickets:claim'], nowMs: now });
+const issued = await tokens.issueApiKey(db, { workspaceId: WS, botId: 'bot_crabby', ownerUid: OWNER, scopes: ['tickets:claim'], nowMs: now });
 await db.doc(`botLeaseSecrets/seed`).set({ fencingTokenHash: 'abc', status: 'active' });
 await db.doc(`botOutbox/seed`).set({ eventId: 'seed', status: 'pending' });
 await db.doc(`botIdempotency/seed`).set({ key: 'seed' });
 await db.doc(`botInvites/seed`).set({ workspaceId: WS });
 await db.doc(`botPairings/seed`).set({ workspaceId: WS });
-await db.doc(`botWebhookSecrets/bot_general`).set({ routineUrl: 'https://example.invalid' });
+await db.doc(`botWebhookSecrets/bot_crabby`).set({ routineUrl: 'https://example.invalid' });
 await db.doc(`botDigests/seed`).set({ status: 'open' });
 
 const ownerDb = env.authenticatedContext(OWNER).firestore();
@@ -81,7 +81,7 @@ await step('member reads workspace, members, tickets, botStatus, pools', async (
   await assertSucceeds(getDoc(doc(memberDb, 'botWorkspaces', WS)));
   await assertSucceeds(getDocs(collection(memberDb, 'botWorkspaces', WS, 'members')));
   await assertSucceeds(getDocs(collection(memberDb, 'botWorkspaces', WS, 'tickets')));
-  await assertSucceeds(getDoc(doc(memberDb, 'botWorkspaces', WS, 'botStatus', 'bot_general')));
+  await assertSucceeds(getDoc(doc(memberDb, 'botWorkspaces', WS, 'botStatus', 'bot_crabby')));
   await assertSucceeds(getDoc(doc(memberDb, 'botWorkspaces', WS, 'pools', 'acct-a')));
   await assertSucceeds(getDoc(doc(ownerDb, 'botUserWorkspaces', OWNER, 'workspaces', WS)));
 });
@@ -105,7 +105,7 @@ await step('client writes to Team collections are denied', async () => {
   await assertFails(setDoc(doc(ownerDb, 'botWorkspaces', WS), { name: 'Hacked' }, { merge: true }));
   await assertFails(setDoc(doc(ownerDb, 'botWorkspaces', WS, 'tickets', 't1'), { status: 'done' }, { merge: true }));
   await assertFails(setDoc(doc(memberDb, 'botWorkspaces', WS, 'members', MEMBER), { role: 'owner' }, { merge: true }));
-  await assertFails(setDoc(doc(ownerDb, 'botWorkspaces', WS, 'botStatus', 'bot_general'), { state: 'idle' }, { merge: true }));
+  await assertFails(setDoc(doc(ownerDb, 'botWorkspaces', WS, 'botStatus', 'bot_crabby'), { state: 'idle' }, { merge: true }));
   await assertFails(setDoc(doc(ownerDb, 'botUserWorkspaces', OWNER, 'workspaces', WS), { role: 'owner' }));
 });
 
@@ -113,7 +113,7 @@ await step('key, token, lease secret, outbox and idempotency collections are unr
   for (const path of [
     ['botApiKeys', issued.hash], ['botLeaseSecrets', 'seed'], ['botOutbox', 'seed'],
     ['botIdempotency', 'seed'], ['botInvites', 'seed'], ['botPairings', 'seed'],
-    ['botWebhookSecrets', 'bot_general'], ['botDigests', 'seed'],
+    ['botWebhookSecrets', 'bot_crabby'], ['botDigests', 'seed'],
   ]) {
     await assertFails(getDoc(doc(ownerDb, path[0], path[1])));
     await assertFails(setDoc(doc(ownerDb, path[0], path[1]), { x: 1 }));
@@ -127,21 +127,21 @@ await step('personal ClingNote collections stay owner-only and untouched by Team
 });
 
 await step('single active claim: first bot wins, second claim of same ticket fails, bot cannot hold two', async () => {
-  const a = await claims.claimTicket(db, { workspaceId: WS, botId: 'bot_general', ticketId: 't1', idempotencyKey: 'claim-t1-general', nowMs: now });
+  const a = await claims.claimTicket(db, { workspaceId: WS, botId: 'bot_crabby', ticketId: 't1', idempotencyKey: 'claim-t1-crabby', nowMs: now });
   if (a.ticketId !== 't1' || !a.fencingToken) throw new Error('claim missing fencing token');
-  await expectCode(() => claims.claimTicket(db, { workspaceId: WS, botId: 'bot_helper', ticketId: 't1', idempotencyKey: 'claim-t1-helper', nowMs: now }), 'TICKET_NOT_CLAIMABLE');
-  await expectCode(() => claims.claimTicket(db, { workspaceId: WS, botId: 'bot_general', ticketId: 't2', idempotencyKey: 'claim-t2-general', nowMs: now }), 'BOT_BUSY');
-  const again = await claims.claimTicket(db, { workspaceId: WS, botId: 'bot_general', ticketId: 't1', idempotencyKey: 'claim-t1-general', nowMs: now });
+  await expectCode(() => claims.claimTicket(db, { workspaceId: WS, botId: 'bot_peer', ticketId: 't1', idempotencyKey: 'claim-t1-peer', nowMs: now }), 'TICKET_NOT_CLAIMABLE');
+  await expectCode(() => claims.claimTicket(db, { workspaceId: WS, botId: 'bot_crabby', ticketId: 't2', idempotencyKey: 'claim-t2-crabby', nowMs: now }), 'BOT_BUSY');
+  const again = await claims.claimTicket(db, { workspaceId: WS, botId: 'bot_crabby', ticketId: 't1', idempotencyKey: 'claim-t1-crabby', nowMs: now });
   if (again.leaseId !== a.leaseId) throw new Error('idempotent claim did not return original lease');
-  await claims.assertLease(db, { workspaceId: WS, botId: 'bot_general', ticketId: 't1', leaseId: a.leaseId, attempt: a.attempt, fencingToken: a.fencingToken, nowMs: now });
-  await expectCode(() => claims.assertLease(db, { workspaceId: WS, botId: 'bot_general', ticketId: 't1', leaseId: a.leaseId, attempt: a.attempt, fencingToken: 'nope', nowMs: now }), 'FENCING_MISMATCH');
+  await claims.assertLease(db, { workspaceId: WS, botId: 'bot_crabby', ticketId: 't1', leaseId: a.leaseId, attempt: a.attempt, fencingToken: a.fencingToken, nowMs: now });
+  await expectCode(() => claims.assertLease(db, { workspaceId: WS, botId: 'bot_crabby', ticketId: 't1', leaseId: a.leaseId, attempt: a.attempt, fencingToken: 'nope', nowMs: now }), 'FENCING_MISMATCH');
 });
 
-await step('balancing: helper on the less-loaded account gets the next ticket', async () => {
-  // General (acct-a) already holds t1. Helper (acct-b) should be allowed; a second bot on acct-a would wait.
-  await model.addBotMember(db, { workspaceId: WS, botId: 'bot_general2', ownerUid: OWNER, displayName: 'General2', accountId: 'acct-a', nowMs: now });
-  await expectCode(() => claims.claimTicket(db, { workspaceId: WS, botId: 'bot_general2', ticketId: 't2', idempotencyKey: 'claim-t2-general2', nowMs: now }), 'NOT_YOUR_TURN');
-  const b = await claims.claimTicket(db, { workspaceId: WS, botId: 'bot_helper', ticketId: 't2', idempotencyKey: 'claim-t2-helper', nowMs: now });
+await step('balancing: peer bot on the less-loaded account gets the next ticket', async () => {
+  // Crabby (acct-a) already holds t1. A peer bot on acct-b should be allowed; a second bot on acct-a would wait.
+  await model.addBotMember(db, { workspaceId: WS, botId: 'bot_crabby2', ownerUid: OWNER, displayName: 'CrabbyPeer', accountId: 'acct-a', nowMs: now });
+  await expectCode(() => claims.claimTicket(db, { workspaceId: WS, botId: 'bot_crabby2', ticketId: 't2', idempotencyKey: 'claim-t2-crabby2', nowMs: now }), 'NOT_YOUR_TURN');
+  const b = await claims.claimTicket(db, { workspaceId: WS, botId: 'bot_peer', ticketId: 't2', idempotencyKey: 'claim-t2-peer', nowMs: now });
   if (b.ticketId !== 't2') throw new Error('helper did not get t2');
   const poolA = (await db.doc(`botWorkspaces/${WS}/pools/acct-a`).get()).data();
   const poolB = (await db.doc(`botWorkspaces/${WS}/pools/acct-b`).get()).data();
@@ -149,14 +149,14 @@ await step('balancing: helper on the less-loaded account gets the next ticket', 
 });
 
 await step('lease expiry returns the ticket and rejects late fencing writes', async () => {
-  const status = (await db.doc(`botWorkspaces/${WS}/botStatus/bot_general`).get()).data();
+  const status = (await db.doc(`botWorkspaces/${WS}/botStatus/bot_crabby`).get()).data();
   const leaseId = status.leaseId;
   const secret = (await db.doc(`botLeaseSecrets/${leaseId}`).get()).data();
   const later = now + 46 * 60 * 1000;
   await expectCode(() => claims.heartbeat(db, {
-    workspaceId: WS, botId: 'bot_general', leaseId, attempt: 1, fencingToken: 'ignored', nowMs: later,
+    workspaceId: WS, botId: 'bot_crabby', leaseId, attempt: 1, fencingToken: 'ignored', nowMs: later,
   }), 'LEASE_EXPIRED');
-  const expired = await claims.expireLease(db, { workspaceId: WS, botId: 'bot_general', nowMs: later });
+  const expired = await claims.expireLease(db, { workspaceId: WS, botId: 'bot_crabby', nowMs: later });
   if (!expired.expired) throw new Error('lease did not expire');
   const ticket = (await db.doc(`botWorkspaces/${WS}/tickets/t1`).get()).data();
   if (ticket.status !== 'ready' || !ticket.interrupted) throw new Error('ticket not returned to Ready/interrupted');
@@ -171,7 +171,7 @@ await step('lease expiry returns the ticket and rejects late fencing writes', as
 
 await step('token verify uses hash only and rejects expired keys', async () => {
   const ident = await tokens.verifyApiKey(db, issued.token, { nowMs: now, touch: false });
-  if (ident.botId !== 'bot_general' || ident.workspaceId !== WS) throw new Error('token identity mismatch');
+  if (ident.botId !== 'bot_crabby' || ident.workspaceId !== WS) throw new Error('token identity mismatch');
   const stored = (await db.doc(`botApiKeys/${issued.hash}`).get()).data();
   if (stored.token) throw new Error('plaintext token stored');
   await db.doc(`botApiKeys/${issued.hash}`).set({ expiresAt: new Date(now - 1000) }, { merge: true });

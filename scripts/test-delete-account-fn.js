@@ -8,7 +8,7 @@ const lib = require(path.join(__dirname, '../netlify/functions/lib/accountDeleti
   const req = (auth = 'Bearer tok', body = {}, method = 'POST') => ({ httpMethod: method, headers: auth ? { authorization: auth } : {}, body: JSON.stringify(body) });
   const mk = (over = {}) => { const log = []; return { log, now: NOW,
     verify: async () => ({ uid: UID, auth_time: nowSec - 30 }),
-    io: { recursive: async (p) => log.push('rec:' + p), doc: async (p) => log.push('doc:' + p), idPrefix: async (c, p) => log.push('pre:' + c + ':' + p), where: async (c, f, v) => log.push('where:' + c + ':' + f + ':' + v), storagePrefix: async (p) => log.push('st:' + p), scrubComments: async (u) => log.push('scrub:' + u), postMedia: async (u) => log.push('media:' + u), readUser: async () => ({ proSource: 'revenuecat' }) },
+    io: { recursive: async (p) => log.push('rec:' + p), doc: async (p) => log.push('doc:' + p), idPrefix: async (c, p) => log.push('pre:' + c + ':' + p), where: async (c, f, v) => log.push('where:' + c + ':' + f + ':' + v), storagePrefix: async (p) => log.push('st:' + p), scrubComments: async (u) => log.push('scrub:' + u), postMedia: async (u) => log.push('media:' + u), teamRecords: async (u) => log.push('team:' + u), readUser: async () => ({ proSource: 'revenuecat' }) },
     deleteAuth: async (u) => log.push('auth:' + u), env: {}, ...over }; };
 
   await t('plan covers every user-owned collection + storage and rejects bad uids', () => {
@@ -18,7 +18,8 @@ const lib = require(path.join(__dirname, '../netlify/functions/lib/accountDeleti
       'idPrefix:weeklyRoutines', 'idPrefix:wontDoTasks', 'idPrefix:dailyReports', 'where:posts', 'where:rooms', 'where:meals', 'where:icsTokens',
       'storagePrefix:users/' + UID + '/', 'storagePrefix:community/' + UID + '/',
       'storagePrefix:avatars/' + UID, 'storagePrefix:task_images/' + UID + '_', 'storagePrefix:task_files/' + UID + '_',
-      'storagePrefix:mealImages/' + UID + '_', 'storagePrefix:uploads/' + UID + '_', 'scrubComments:undefined', 'postMedia:undefined'].forEach((x) => assert.ok(steps.includes(x), 'missing ' + x));
+      'storagePrefix:mealImages/' + UID + '_', 'storagePrefix:uploads/' + UID + '_', 'scrubComments:undefined', 'postMedia:undefined',
+      'teamRecords:undefined'].forEach((x) => assert.ok(steps.includes(x), 'missing ' + x));
     assert.throws(() => lib.buildDeletionPlan('../users/x', NOW)); assert.throws(() => lib.buildDeletionPlan('', NOW));
   });
   await t('405 / 401 without or with bad token; nothing deleted', async () => {

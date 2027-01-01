@@ -81,6 +81,7 @@
           <li v-if="!hideUgc" class="app-sidebar-item"><i class="fas fa-trophy"></i><router-link to="/rankings" class="app-sidebar-link">Rankings</router-link></li>
           <li v-if="userId" class="app-sidebar-item"><i class="fas fa-user-friends"></i><router-link to="/pals" class="app-sidebar-link" data-test="nav-pals">Manager &amp; Pals<span v-if="palBadge.count.value" class="pl-nav-badge">{{ palBadge.count.value }}</span></router-link></li>
           <li v-if="userId" class="app-sidebar-item"><i class="fas fa-users"></i><router-link to="/community" class="app-sidebar-link" data-test="nav-community">Community</router-link></li>
+          <li v-if="userId && teamVisible" class="app-sidebar-item"><i class="fas fa-robot"></i><router-link to="/team" class="app-sidebar-link" data-test="nav-team">Team</router-link></li>
           <li class="app-sidebar-item"><i class="fas fa-gavel"></i><router-link to="/discipline" class="app-sidebar-link">Discipline</router-link></li>
           <li v-if="userId" class="app-sidebar-item"><i class="fas fa-umbrella-beach"></i><router-link :to="{ path: '/home', query: { menu: 'off' } }" class="app-sidebar-link" data-test="nav-day-off">Holiday / day off</router-link></li>
           <li v-if="userId" class="app-sidebar-item"><i class="fas fa-lightbulb"></i><router-link :to="{ path: '/home', query: { menu: 'tips' } }" class="app-sidebar-link" data-test="nav-show-tips">Show me tips again</router-link></li>
@@ -155,7 +156,7 @@ import { ugcHidden, isNativeIOS } from '@/utils/platform';
 const isIOS = isNativeIOS(); // iOS app: no admin About page, no Recovery Tracker (see docs/ios-app-review-notes.md)
 const hideUgc = ugcHidden(); // iOS app: no Rankings/community until report+block tools exist
 import { auth, db } from '@/firebaseConfig';
-import { doc, getDoc } from 'firebase/firestore';
+import { doc, getDoc, collection, getDocs, limit, query } from 'firebase/firestore';
 import { myAvatar, primeAvatar, setAvatar } from '@/composables/useAvatar';
 import { useManagerBadge } from '@/composables/usePals';
 
@@ -163,6 +164,7 @@ const router = useRouter();
 const sidebarOpen = ref(false);
 const userEmail = ref(null);
 const userId = ref(null);
+const teamVisible = ref(false);
 const palBadge = useManagerBadge();
 const route = useRoute();
 const mode = computed(() => (route.path === '/manage' || route.path.startsWith('/manage/') ? 'manager' : route.path === '/home' ? 'user' : getMode()));
@@ -219,6 +221,8 @@ onMounted(() => {
       userEmail.value = user.email;
       userId.value = user.uid;
       primeAvatar(user.uid); // paint cached photo before the Firestore round trip
+      teamVisible.value = false;
+      getDocs(query(collection(db, 'botUserWorkspaces', user.uid, 'workspaces'), limit(1))).then((snap) => { teamVisible.value = !snap.empty; }).catch(() => { teamVisible.value = false; });
 
       try {
         const userDocRef = doc(db, 'users', user.uid);
@@ -237,6 +241,7 @@ onMounted(() => {
       console.log("[AUTH] User not logged in");
       userEmail.value = null;
       userId.value = null;
+      teamVisible.value = false;
       primeAvatar('');
     }
   });

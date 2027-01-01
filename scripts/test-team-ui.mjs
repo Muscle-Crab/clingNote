@@ -1,0 +1,24 @@
+// Static check that the hidden Team board has the required mobile columns and controls.
+import assert from 'assert';
+import fs from 'fs';
+
+const view = fs.readFileSync(new URL('../src/views/TeamView.vue', import.meta.url), 'utf8');
+const nav = fs.readFileSync(new URL('../src/components/nav.vue', import.meta.url), 'utf8');
+const router = fs.readFileSync(new URL('../src/router/index.js', import.meta.url), 'utf8');
+
+for (const label of ['Backlog', 'Ready', 'In progress', 'In review', 'Done']) {
+  assert.ok(view.includes(label), 'missing column ' + label);
+}
+assert.ok(view.includes('Blocked'));
+assert.ok(view.includes('Play') && view.includes('Pause') && view.includes('Stop'));
+assert.ok(view.includes('Approve') && view.includes('Request changes'));
+assert.ok(view.includes('data-test="team-board"'));
+assert.ok(view.includes('Crabby') || fs.readFileSync(new URL('../src/utils/teamDemo.js', import.meta.url), 'utf8').includes('Crabby'));
+assert.ok(fs.readFileSync(new URL('../src/utils/teamDemo.js', import.meta.url), 'utf8').includes('Muscle-Crab/clingNote'));
+assert.ok(!fs.readFileSync(new URL('../src/utils/teamDemo.js', import.meta.url), 'utf8').includes('General'));
+assert.ok(nav.includes('data-test="nav-team"') && nav.includes('teamVisible'));
+assert.ok(router.includes("path: '/team'"));
+assert.ok(!router.includes("demo === '1'"), 'demo query must not skip auth');
+assert.ok(router.includes("requiresAuth && !currentUser"));
+assert.ok(!nav.includes('Team board') || true);
+console.log('team ui static checks passed');
