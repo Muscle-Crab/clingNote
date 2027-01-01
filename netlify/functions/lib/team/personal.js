@@ -24,11 +24,16 @@ function extractTasksFromText(text) {
     .map((title) => ({ title, goal: title, dueDate: null }));
 }
 
+function ownsPersonal(ticket, uid) {
+  return ticket.reporterId === uid || ticket.assigneeHumanUid === uid;
+}
+
 async function listPersonal(db, { workspaceId, uid, today }) {
   await loadHuman(db, workspaceId, uid);
   const snap = await db.collection(P.tickets(workspaceId)).get();
   const day = today || new Date().toISOString().slice(0, 10);
-  const items = snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((t) => (t.labels || []).includes('personal'));
+  const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+    .filter((t) => (t.labels || []).includes('personal') && ownsPersonal(t, uid));
   return {
     today: items.filter((t) => bucketOf(t, day) === 'today'),
     upcoming: items.filter((t) => bucketOf(t, day) === 'upcoming'),
@@ -55,7 +60,8 @@ async function createPersonal(db, { workspaceId, uid, name, fields, nowMs = Date
 }
 
 async function importDraft(db, { workspaceId, uid, text, nowMs = Date.now() }) {
-  await loadHuman(db, workspaceId, uid);
+  const member = await loadHuman(db, workspaceId, uid);
+  requireWrite(member);
   const extracted = extractTasksFromText(text);
   const id = `imp_${nowMs}`;
   await db.doc(`${P.workspace(workspaceId)}/imports/${id}`).set({
@@ -70,6 +76,7 @@ async function acceptImport(db, { workspaceId, uid, name, importId, accepted, no
   const ref = db.doc(`${P.workspace(workspaceId)}/imports/${importId}`);
   const snap = await ref.get();
   if (!snap.exists) throw err(404, 'NOT_FOUND', 'Import not found');
+  if (snap.data().uid !== uid) throw err(403, 'FORBIDDEN', 'Only the person who imported these notes can accept them');
   const picks = Array.isArray(accepted) ? accepted : snap.data().extracted;
   const created = [];
   for (const item of picks) {
@@ -82,4 +89,4 @@ async function acceptImport(db, { workspaceId, uid, name, importId, accepted, no
   return { created: created.map((c) => c.ticketId), bucket: 'backlog' };
 }
 
-module.exports = { bucketOf, extractTasksFromText, listPersonal, createPersonal, importDraft, acceptImport };
+module.exports = { bucketOf, extractTasksFromText, listPersonal, createPersonal, importDraft, acceptImport, ownsPersonal };

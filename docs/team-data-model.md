@@ -8,6 +8,7 @@ This note covers the data model. The hidden Team board lives at `/team` and writ
 
 - Humans sign in with the existing Firebase Auth session and **read** workspaces they belong to.
 - Team bootstrap fails closed. Set `TEAM_OWNER_UIDS` or `TEAM_OWNER_EMAILS` in Netlify. If both are empty, nobody can create a workspace. Email allow-list matches require `email_verified`.
+- Bot GitHub tokens are encrypted with `TEAM_GITHUB_TOKEN_KEY`. Set that variable in Netlify before saving a bot token.
 - All Team **writes** go through Netlify server code using the Admin SDK (`netlify/functions/lib/team/`).
 - Bots never receive Firebase credentials. A bot presents a per-workspace bearer token (`cnbot_…`). The server stores only the SHA-256 hash, a display prefix, scopes, expiry, and revocation state.
 - Key, pairing, invite, webhook, fencing-secret, idempotency, outbox, and digest collections are unreadable from clients.

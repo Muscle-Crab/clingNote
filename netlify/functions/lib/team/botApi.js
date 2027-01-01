@@ -71,10 +71,15 @@ async function currentTicket(db, auth) {
   };
 }
 
+function botCanSeeTicket(ticket, botId) {
+  if (!(ticket.labels || []).includes('personal')) return true;
+  return ticket.assigneeBotId === botId;
+}
+
 async function listTickets(db, auth, query = {}) {
   requireScope(auth.scopes, 'tickets:read');
   const snap = await db.collection(P.tickets(auth.workspaceId)).get();
-  let rows = snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((t) => !(t.labels || []).includes('personal'));
+  let rows = snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((t) => botCanSeeTicket(t, auth.botId));
   if (query.status) rows = rows.filter((t) => t.status === query.status);
   if (query.important === '1' || query.important === true) rows = rows.filter((t) => t.important);
   return { tickets: rows };
@@ -84,6 +89,7 @@ async function getTicket(db, auth, ticketId) {
   requireScope(auth.scopes, 'tickets:read');
   const snap = await db.doc(P.ticket(auth.workspaceId, ticketId)).get();
   if (!snap.exists) throw err(404, 'NOT_FOUND', 'Ticket not found');
+  if (!botCanSeeTicket(snap.data(), auth.botId)) throw err(404, 'NOT_FOUND', 'Ticket not found');
   const handoffs = await db.collection(P.handoffs(auth.workspaceId, ticketId)).get();
   return { ticket: { id: snap.id, ...snap.data() }, handoffs: handoffs.docs.map((d) => ({ id: d.id, ...d.data() })) };
 }
