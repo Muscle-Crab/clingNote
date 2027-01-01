@@ -30,6 +30,8 @@ assert.ok(home.includes('TeamBossHome') && home.includes('v-if="userId"'));
 assert.ok(boss.includes('data-test="team-boss-home"') && boss.includes('ownerHome') && boss.includes('role === \'owner\''));
 assert.ok(boss.includes('Reviews') && boss.includes('Screenshots') && boss.includes('PRs') && boss.includes('Activity'));
 assert.ok(router.includes('/__mock/team-boss'));
+assert.ok(view.includes('Move to') && view.includes('dropOn') && view.includes('Next up, all bots busy'));
+assert.ok(view.includes('draggable'));
 assert.ok(fs.readFileSync(new URL('../src/components/team/BotAvatar.vue', import.meta.url), 'utf8').includes('snowflake'));
 assert.ok(fs.readFileSync(new URL('../src/utils/botAvatar.js', import.meta.url), 'utf8').includes("bot_nori: { avatarShape: 'circle', avatarColor: 'blue' }"));
 assert.ok(view.includes('data-test="team-board"'));

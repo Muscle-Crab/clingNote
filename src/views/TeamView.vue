@@ -76,17 +76,24 @@
         </label>
       </div>
       <div class="tm-board" data-test="team-board">
-        <section v-for="col in columns" :key="col.id" class="tm-col" :data-test="'team-col-' + col.id">
+        <section v-for="col in columns" :key="col.id" class="tm-col" :data-test="'team-col-' + col.id" @dragover.prevent @drop.prevent="dropOn(col.id)">
           <h2>{{ col.label }} <small>{{ ticketsIn(col.id).length }}</small></h2>
-          <button v-for="t in ticketsIn(col.id)" :key="t.id" type="button" class="tm-card" :data-test="'ticket-' + t.id" @click="open(t)">
+          <button v-for="t in ticketsIn(col.id)" :key="t.id" type="button" class="tm-card" :data-test="'ticket-' + t.id" :draggable="canDrag" @click="open(t)" @dragstart="dragId = t.id" @pointerdown="pressStart(t, $event)" @pointerup="pressEnd" @pointercancel="pressEnd">
             <span class="tm-card-key">{{ t.key }}</span>
             <span class="tm-card-title">{{ t.title }}</span>
             <span class="tm-card-meta">
               <em v-if="t.important">Important</em>
               <em v-if="t.blocked">Blocked</em>
+              <em v-if="t.nextUp">Next up, all bots busy</em>
               <em>{{ t.priority }}</em>
               <AssigneeChip :members="board.members" :assignee-id="assigneeOf(t)" />
               <em>{{ t.category === 'personal' ? 'Personal' : 'Work' }}</em>
+            </span>
+            <span v-if="canDrag" class="tm-move" @click.stop>
+              <button type="button" class="tm-mini" :data-test="'ticket-move-' + t.id" @click="moveMenuId = moveMenuId === t.id ? '' : t.id">Move to</button>
+              <span v-if="moveMenuId === t.id" class="tm-move-menu" data-test="ticket-move-menu">
+                <button v-for="dest in columns.filter((c) => c.id !== t.status)" :key="dest.id" type="button" class="tm-mini" @click="moveTicketTo(t, dest.id)">{{ dest.label }}</button>
+              </span>
             </span>
           </button>
         </section>
@@ -436,6 +443,30 @@ const create = () => run(async () => {
   creating.value = false;
   form.title = ''; form.description = ''; form.goal = ''; form.acceptance = ''; form.notes = ''; form.repo = ''; form.category = 'work';
 });
+const canDrag = computed(() => board.value.me && board.value.me.role === 'owner');
+const dragId = ref('');
+const moveMenuId = ref('');
+let pressTimer = null;
+const moveTicketTo = (ticket, status) => run(async () => {
+  moveMenuId.value = '';
+  if (demo.value) {
+    ticket.status = status;
+    return;
+  }
+  const result = await teamApi('moveTicket', { workspaceId: workspaceId.value, ticketId: ticket.id, status });
+  if (result && result.nextUp) error.value = result.reason || 'Next up, all bots busy';
+});
+const dropOn = (status) => {
+  const ticket = (board.value.tickets || []).find((t) => t.id === dragId.value);
+  dragId.value = '';
+  if (!ticket || ticket.status === status) return;
+  moveTicketTo(ticket, status);
+};
+const pressStart = (ticket, event) => {
+  if (!canDrag.value || event.pointerType === 'mouse') return;
+  pressTimer = setTimeout(() => { dragId.value = ticket.id; moveMenuId.value = ticket.id; }, 450);
+};
+const pressEnd = () => { if (pressTimer) clearTimeout(pressTimer); pressTimer = null; };
 const move = (status) => run(async () => { await teamApi('moveTicket', { workspaceId: workspaceId.value, ticketId: selected.value.id, status }); selected.value = null; });
 const toggleBlock = () => run(async () => { await teamApi('setBlocked', { workspaceId: workspaceId.value, ticketId: selected.value.id, blocked: !selected.value.blocked, reason: 'Blocked from dashboard' }); selected.value = null; });
 const rankBy = (delta) => run(async () => {
@@ -487,6 +518,8 @@ onBeforeUnmount(() => {
 .tm-card-title { font-size: 14px; font-weight: 600; }
 .tm-card-meta { display: flex; flex-wrap: wrap; gap: 6px; font-size: 11px; color: #A9B4CC; }
 .tm-card-meta em { font-style: normal; background: #19224A; border-radius: 999px; padding: 1px 6px; }
+.tm-move { display: flex; flex-direction: column; gap: 4px; width: 100%; }
+.tm-move-menu { display: flex; flex-wrap: wrap; gap: 4px; }
 .tm-btn, .tm-mini { border: 0; border-radius: 8px; min-height: 36px; padding: 0 10px; font-weight: 700; cursor: pointer; }
 .tm-btn { background: #3D6FD8; color: #fff; }
 .tm-mini { background: #19224A; color: #E6E9EF; }
