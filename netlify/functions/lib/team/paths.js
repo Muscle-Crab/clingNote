@@ -20,6 +20,7 @@ const project = (w, id) => `${projects(w)}/${id}`;
 const tickets = (w) => `${workspace(w)}/tickets`;
 const ticket = (w, id) => `${tickets(w)}/${id}`;
 const handoffs = (w, t) => `${ticket(w, t)}/handoffs`;
+const reviews = (w, t) => `${ticket(w, t)}/reviews`;
 const botStatusCol = (w) => `${workspace(w)}/botStatus`;
 const botStatus = (w, botId) => `${botStatusCol(w)}/${botId}`;
 const pools = (w) => `${workspace(w)}/pools`;
@@ -48,5 +49,5 @@ module.exports = {
   COL, workspace, members, member, projects, project, tickets, ticket, handoffs,
   botStatusCol, botStatus, pools, pool, leases, lease, userWorkspace, leaseSecret,
   apiKey, pairing, invite, idempotency, outbox, digest, auditCol, audit, botWorkSecret,
-  prs, pr, githubToken, channels, channel, messages,
+  prs, pr, githubToken, channels, channel, messages, reviews,
 };

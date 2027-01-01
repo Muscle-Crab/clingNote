@@ -60,7 +60,7 @@ Pilot defaults: one bot named Crabby, repository `Muscle-Crab/clingNote` until D
 
 - `maxActiveTicketsPerBot: 1`
 - `balanceByAccount: true`
-- `mergeApproval: 'risky-only'` (migrations, security rules, auth, payments, deploy config, deletions, or large diffs; unknown diffs require a human)
+- `mergeApproval: 'always'` (every merge needs Dalton's OK; Team never merges)
 - Pilot bot: Crabby
 - Developer bots (owner seed): Nori, Ad, Ian with `work+review` scopes
 - Pilot repository default: `Muscle-Crab/clingNote` (easy to change; final repo still undecided)
@@ -87,6 +87,8 @@ A photo or screenshot of notes can be extracted into draft tasks when `OPENAI_AP
 Already built before this slice: human roles owner/admin/member/viewer, bot roles worker/reviewer/viewer, review cap, ticket fields including parent and child ids, ranked claim order, and the All/Important/Blocked/Assigned filters.
 
 This slice adds owner role changes, bot-to-bot handoff with notes, owner reassignment of live work, child-ticket linking, backlog rank controls, an urgent filter, a compact owner dashboard, and a handoff-to-review automation that still respects the review cap.
+
+Cross-bot review: a worker calls `submit_for_review`, which saves the handoff note, releases the worker, increments `reviewRound`, and assigns a different active bot whose ceiling includes `reviews:write`. The reviewer records test results, then approves or requests changes. Approval is stored with the linked PR head SHA and is cleared if that SHA changes. Reviewer approval can move the ticket to Done. Bots cannot mark Done themselves. Requested changes return the ticket to Ready for the original author. Merge approval stays a separate owner action. Firestore rules for `tickets/{t}/reviews` are in this PR and are not published until Dalton asks.
 
 ## Tests
 

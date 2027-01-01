@@ -8,10 +8,11 @@ const { writeAudit } = require('./audit');
 const { DEFAULTS } = require('./defaults');
 const github = require('./github');
 const messages = require('./messages');
-const { canAccessTicket, loadAccessibleTicket } = require('./access');
+const { canAccessTicket, loadAccessibleTicket, isPersonalTicket } = require('./access');
 const { deliverOutbox } = require('./notifySend');
 const jira = require('./jira');
 const { ROLE_SCOPES, allowedScopes } = require('./scopes');
+const review = require('./review');
 
 async function maybeDeliver(db) {
   try { await deliverOutbox(db); } catch (e) { /* delivery stays best-effort and gated */ }
@@ -142,16 +143,34 @@ async function heartbeat(db, auth, { leaseId, attempt, fencingToken, nowMs }) {
 
 async function handoff(db, auth, { leaseId, attempt, fencingToken, idempotencyKey, note, nowMs }) {
   requireScope(auth.scopes, 'tickets:write');
+  const toBotId = note && (note.toBotId || note.nextBotId);
+  const current = await currentTicket(db, auth);
+  const personal = current.ticket && isPersonalTicket(current.ticket);
+  if (!toBotId && !personal) {
+    return submitForReview(db, auth, {
+      leaseId, attempt, fencingToken, idempotencyKey, note,
+      reviewerBotId: note && (note.reviewerBotId || null), nowMs,
+    });
+  }
   const result = await claims.releaseLease(db, {
     workspaceId: auth.workspaceId, botId: auth.botId, leaseId, attempt, fencingToken, idempotencyKey,
     handoff: note, nowMs,
   });
-  const toBotId = note && (note.toBotId || note.nextBotId);
   if (toBotId) await jira.handoffToBot(db, { workspaceId: auth.workspaceId, botId: auth.botId, toBotId, ticketId: result.ticketId, nowMs });
-  else await jira.automateHandoffReview(db, { workspaceId: auth.workspaceId, ticketId: result.ticketId, nowMs });
   await writeAudit(db, { workspaceId: auth.workspaceId, actorType: 'bot', actorId: auth.botId, actorName: auth.bot.displayName, action: 'ticket.handoff', ticketId: result.ticketId, nowMs });
   await maybeDeliver(db);
   return { ...result, toBotId: toBotId || null };
+}
+
+async function submitForReview(db, auth, { leaseId, attempt, fencingToken, idempotencyKey, note, reviewerBotId, nowMs }) {
+  requireScope(auth.scopes, 'tickets:write');
+  const result = await review.submitForReview(db, {
+    workspaceId: auth.workspaceId, botId: auth.botId, leaseId, attempt, fencingToken, idempotencyKey,
+    note, reviewerBotId, nowMs,
+  });
+  await writeAudit(db, { workspaceId: auth.workspaceId, actorType: 'bot', actorId: auth.botId, actorName: auth.bot.displayName, action: 'ticket.submit_review', ticketId: result.ticketId, detail: { reviewerBotId: result.reviewerBotId, reviewRound: result.reviewRound }, nowMs });
+  await maybeDeliver(db);
+  return result;
 }
 
 async function updateTicket(db, auth, { ticketId, leaseId, attempt, fencingToken, patch, nowMs }) {
@@ -162,16 +181,14 @@ async function updateTicket(db, auth, { ticketId, leaseId, attempt, fencingToken
   const allowed = ['goal', 'acceptanceCriteria', 'outOfScope', 'stopIf', 'proofRequired'];
   const next = { updatedAt: new Date(nowMs), version: (snap.data().version || 1) + 1 };
   allowed.forEach((k) => { if (Object.prototype.hasOwnProperty.call(patch || {}, k)) next[k] = patch[k]; });
-  if (patch && patch.status === 'in_review') {
-    const ws = await db.doc(P.workspace(auth.workspaceId)).get();
-    const cap = (ws.exists && (ws.data().reviewWipLimit || DEFAULTS.reviewWipLimit)) || DEFAULTS.reviewWipLimit;
-    const count = (ws.exists && ws.data().reviewCount) || 0;
-    if (snap.data().status !== 'in_review' && count >= cap) throw err(409, 'REVIEW_WIP_LIMIT', 'Review queue is full');
-    next.status = 'in_review';
-    if (snap.data().status !== 'in_review') {
-      await db.doc(P.workspace(auth.workspaceId)).set({ reviewCount: count + 1, updatedAt: new Date(nowMs) }, { merge: true });
-    }
+  if (patch && patch.status === 'done') {
+    await review.assertDoneGate(db, auth.workspaceId, snap.data());
+    throw err(409, 'REVIEW_REQUIRED', 'Bots mark work done only through reviewer approval');
   }
+  if (patch && patch.status === 'in_review') {
+    throw err(409, 'SUBMIT_REQUIRED', 'Submit the ticket for review instead of setting in_review');
+  }
+  if (patch && patch.status) throw err(409, 'BAD_TRANSITION', 'Bots cannot set that status');
   await ref.set(next, { merge: true });
   await writeAudit(db, { workspaceId: auth.workspaceId, actorType: 'bot', actorId: auth.botId, actorName: auth.bot.displayName, action: 'ticket.update', ticketId, nowMs });
   return { ok: true };
@@ -212,7 +229,7 @@ async function flagStuck(db, auth, { ticketId, reason, nowMs }) {
   const statusSnap = await db.doc(P.botStatus(auth.workspaceId, auth.botId)).get();
   const status = statusSnap.exists ? await claims.resolveBotStatus(db, auth.workspaceId, auth.botId, statusSnap.data()) : {};
   const holds = status.activeTicketId === ticketId || ticket.assigneeBotId === auth.botId;
-  const reviewing = auth.bot.role === 'reviewer' && (status.activeReviewTicketId === ticketId || ticket.status === 'in_review');
+  const reviewing = (status.activeReviewTicketId === ticketId || ticket.reviewerBotId === auth.botId) && ticket.status === 'in_review';
   if (!holds && !reviewing) throw err(403, 'NOT_ASSIGNED', 'Bot must hold the ticket or be reviewing it');
   await ref.set({ stuck: true, stuckReason: String(reason || 'Stuck').slice(0, 240), blocked: true, blockedReason: String(reason || 'Stuck').slice(0, 240), updatedAt: new Date(nowMs) }, { merge: true });
   const ws = await db.doc(P.workspace(auth.workspaceId)).get();
@@ -237,6 +254,14 @@ async function route(db, auth, { method, path, query, body, headers, nowMs = Dat
   const p = String(path || '/').replace(/\/+$/, '') || '/';
   if (method === 'GET' && p === '/me') return me(db, auth);
   if (method === 'GET' && p === '/me/current-ticket') return currentTicket(db, auth);
+  if (method === 'GET' && p === '/members') {
+    requireScope(auth.scopes, 'workspace:read');
+    return review.listTeamMembers(db, { workspaceId: auth.workspaceId, caller: { type: 'bot', id: auth.botId } });
+  }
+  if (method === 'GET' && p === '/reviews') {
+    requireScope(auth.scopes, 'reviews:write');
+    return review.listReviewQueue(db, { workspaceId: auth.workspaceId, botId: auth.botId });
+  }
   if (method === 'GET' && p === '/tickets') return listTickets(db, auth, query || {});
   const ticketGet = /^\/tickets\/([^/]+)$/.exec(p);
   if (method === 'GET' && ticketGet) return getTicket(db, auth, ticketGet[1]);
@@ -245,6 +270,48 @@ async function route(db, auth, { method, path, query, body, headers, nowMs = Dat
   if (method === 'POST' && claimOne) return claimTicket(db, auth, { ticketId: claimOne[1], idempotencyKey: idem, nowMs });
   if (method === 'POST' && p === '/heartbeat') return heartbeat(db, auth, { leaseId, attempt, fencingToken, nowMs });
   if (method === 'POST' && p === '/handoff') return handoff(db, auth, { leaseId, attempt, fencingToken, idempotencyKey: idem, note: body && (body.handoff || body), nowMs });
+  if (method === 'POST' && p === '/submit-for-review') {
+    return submitForReview(db, auth, {
+      leaseId, attempt, fencingToken, idempotencyKey: idem, nowMs,
+      note: body && (body.handoff || body), reviewerBotId: body && (body.reviewerBotId || body.toBotId),
+    });
+  }
+  const tests = /^\/tickets\/([^/]+)\/review\/tests$/.exec(p);
+  if (method === 'POST' && tests) {
+    requireScope(auth.scopes, 'reviews:write');
+    return review.recordTestResults(db, { workspaceId: auth.workspaceId, botId: auth.botId, ticketId: tests[1], results: body || {}, nowMs });
+  }
+  const approve = /^\/tickets\/([^/]+)\/review\/approve$/.exec(p);
+  if (method === 'POST' && approve) {
+    requireScope(auth.scopes, 'reviews:write');
+    const result = await review.approveReview(db, { workspaceId: auth.workspaceId, botId: auth.botId, ticketId: approve[1], nowMs });
+    await writeAudit(db, { workspaceId: auth.workspaceId, actorType: 'bot', actorId: auth.botId, actorName: auth.bot.displayName, action: 'review.approve', ticketId: approve[1], nowMs });
+    return result;
+  }
+  const changes = /^\/tickets\/([^/]+)\/review\/changes$/.exec(p);
+  if (method === 'POST' && changes) {
+    requireScope(auth.scopes, 'reviews:write');
+    const result = await review.requestReviewChanges(db, { workspaceId: auth.workspaceId, botId: auth.botId, ticketId: changes[1], note: body && (body.note || body.summary), nowMs });
+    await writeAudit(db, { workspaceId: auth.workspaceId, actorType: 'bot', actorId: auth.botId, actorName: auth.bot.displayName, action: 'review.changes', ticketId: changes[1], nowMs });
+    return result;
+  }
+  const commentsGet = /^\/tickets\/([^/]+)\/comments$/.exec(p);
+  if (method === 'GET' && commentsGet) {
+    requireScope(auth.scopes, 'messages:read');
+    await loadBotTicket(db, auth.workspaceId, commentsGet[1], auth.botId);
+    const channelId = `ticket_${commentsGet[1]}`;
+    return { channelId, messages: await messages.listMessages(db, { workspaceId: auth.workspaceId, channelId }) };
+  }
+  const commentsPost = /^\/tickets\/([^/]+)\/comments$/.exec(p);
+  if (method === 'POST' && commentsPost) {
+    requireScope(auth.scopes, 'messages:write');
+    await loadBotTicket(db, auth.workspaceId, commentsPost[1], auth.botId);
+    return messages.postMessage(db, {
+      workspaceId: auth.workspaceId, channelId: `ticket_${commentsPost[1]}`, ticketId: commentsPost[1],
+      text: body && body.text, attachments: body && body.attachments, nowMs,
+      author: { id: auth.botId, type: 'bot', name: auth.bot.displayName },
+    });
+  }
   const patch = /^\/tickets\/([^/]+)$/.exec(p);
   if ((method === 'PATCH' || method === 'POST') && patch && body && body.patch) {
     return updateTicket(db, auth, { ticketId: patch[1], leaseId, attempt, fencingToken, patch: body.patch, nowMs });
@@ -279,12 +346,24 @@ async function route(db, auth, { method, path, query, body, headers, nowMs = Dat
   }
   if (method === 'POST' && p === '/prs/sync') {
     requireScope(auth.scopes, 'prs:write');
-    return github.syncPullRequest(db, {
+    const synced = await github.syncPullRequest(db, {
       workspaceId: auth.workspaceId, prId: body.prId, snapshot: body.snapshot || body,
       botId: auth.botId, caller: { type: 'bot', id: auth.botId }, nowMs,
     });
+    if (synced.ticketId) {
+      const ticketSnap = await db.doc(P.ticket(auth.workspaceId, synced.ticketId)).get();
+      if (ticketSnap.exists && ticketSnap.data().status === 'done') {
+        try { await review.assertDoneGate(db, auth.workspaceId, ticketSnap.data()); }
+        catch (e) {
+          if (e.code === 'REVIEW_REQUIRED') {
+            await ticketSnap.ref.set({ status: 'in_review', reviewApproval: null, updatedAt: new Date(nowMs) }, { merge: true });
+          } else throw e;
+        }
+      }
+    }
+    return synced;
   }
   throw err(404, 'NOT_FOUND', 'Unknown bot route');
 }
 
-module.exports = { authenticate, route, allowedScopes, ROLE_SCOPES, me, currentTicket, assertBotWritable };
+module.exports = { authenticate, route, allowedScopes, ROLE_SCOPES, me, currentTicket, assertBotWritable, submitForReview };

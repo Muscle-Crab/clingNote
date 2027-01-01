@@ -387,7 +387,7 @@ export const DEFAULT_WORKSPACE_SETTINGS: WorkspaceSettings = {
   leaseMaxMinutes: 60,
   maxLeaseMinutes: 240,
   heartbeatMinIntervalSec: 300,
-  mergeApproval: 'risky-only',
+  mergeApproval: 'always',
   riskyMerge: {
     migrations: true,
     securityRules: true,

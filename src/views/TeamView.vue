@@ -111,6 +111,7 @@
         <p class="tm-muted">Out of scope: {{ selected.outOfScope || '—' }}</p>
         <p class="tm-muted">Stop if: {{ selected.stopIf || '—' }}</p>
         <p class="tm-muted">Repo: {{ selected.repo || '—' }} · {{ botName(selected.assigneeBotId) || 'Unassigned' }} · rank {{ selected.rank || 0 }}</p>
+        <p v-if="selected.reviewerBotId || selected.authorBotId" class="tm-muted" data-test="ticket-review-line">Author {{ botName(selected.authorBotId) || '—' }} · Reviewer {{ botName(selected.reviewerBotId) || '—' }} · round {{ selected.reviewRound || 0 }}</p>
         <p v-if="selected.childIds && selected.childIds.length" class="tm-muted">Children: {{ selected.childIds.join(', ') }}</p>
         <p v-if="selectedPr && prHref(selectedPr)" class="tm-muted" data-test="ticket-pr">PR: <a :href="prHref(selectedPr)" target="_blank" rel="noopener noreferrer">{{ selectedPr.repo }}#{{ selectedPr.number }}</a> · {{ selectedPr.reviewStatus }}<span v-if="selectedPr.risky"> · risky</span></p>
         <button v-if="selectedPr && selectedPr.risky && !selectedPr.mergeApprovedBy" type="button" class="tm-mini" data-test="pr-merge-ok" :disabled="busy || demo" @click="approveMerge">OK risky merge</button>

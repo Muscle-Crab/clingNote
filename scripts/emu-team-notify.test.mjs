@@ -24,6 +24,7 @@ const { workspaceId } = await dispatch(db, owner, { action: 'bootstrap' });
 const created = await dispatch(db, owner, { action: 'createTicket', workspaceId, fields: { title: 'Notify me', status: 'ready', important: true } });
 const issued = await dispatch(db, owner, { action: 'issueKey', workspaceId, botId: 'bot_crabby' });
 const auth = await botApi.authenticate(db, issued.token);
+await dispatch(db, owner, { action: 'registerBot', workspaceId, bot: { botId: 'bot_reviewer', displayName: 'Reviewer', accountId: 'acct-grok-2', preset: 'work+review' } });
 
 await step('claim writes a pending start alert and handoff writes a finish alert', async () => {
   const claimed = await botApi.route(db, auth, {

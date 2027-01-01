@@ -15,6 +15,7 @@ assert.ok(view.includes('data-test="bot-key-menu"') && view.includes('Issue key'
 assert.ok(view.includes('Add Nori, Ad, Ian') && view.includes('work+review'));
 assert.ok(view.includes('data-test="bot-add-row"'));
 assert.ok(view.includes('Approve') && view.includes('Request changes'));
+assert.ok(view.includes('data-test="ticket-review-line"'));
 assert.ok(view.includes('data-test="team-board"'));
 assert.ok(view.includes('data-test="personal-photo"'));
 assert.ok(fs.readFileSync(new URL('../src/views/Profile.vue', import.meta.url), 'utf8').includes('data-test="must-do-lock-row"'));

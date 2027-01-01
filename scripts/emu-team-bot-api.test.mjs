@@ -27,6 +27,7 @@ const ticket = await dispatch(db, owner, {
 });
 const issued = await dispatch(db, owner, { action: 'issueKey', workspaceId: ws, botId: 'bot_crabby' });
 const auth = await botApi.authenticate(db, issued.token);
+await dispatch(db, owner, { action: 'registerBot', workspaceId: ws, bot: { botId: 'bot_reviewer', displayName: 'Reviewer', accountId: 'acct-grok-2', preset: 'work+review' } });
 
 await step('GET /me returns Crabby and the default repo', async () => {
   const me = await botApi.route(db, auth, { method: 'GET', path: '/me', headers: {} });
