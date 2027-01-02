@@ -28,7 +28,7 @@
       </div>
       <div class="tm-tools">
         <button type="button" class="tm-btn" data-test="team-new" :disabled="busy" @click="creating = true">Create ticket</button>
-        <button v-if="isOwner" type="button" class="tm-btn" data-test="team-create-bot" :disabled="busy || demo" @click="botFormOpen = true">Create bot</button>
+        <button v-if="isOwner" type="button" class="tm-btn" data-test="team-create-bot" :disabled="busy" @click="botFormOpen = true">Create bot</button>
         <label class="tm-filter">Filter
           <select v-model="filter" data-test="team-filter">
             <option value="all">All</option>
@@ -51,7 +51,7 @@
               <em>{{ t.category === 'personal' ? 'Personal' : 'Work' }}</em>
             </span>
             <label class="tm-assignee" @click.stop>
-              <select :value="t.assigneeBotId || ''" :data-test="'ticket-assignee-' + t.id" :disabled="busy || demo || !isOwner" @change="setAssignee(t, $event.target.value)">
+              <select :value="t.assigneeBotId || ''" :data-test="'ticket-assignee-' + t.id" :disabled="busy || !isOwner" @change="setAssignee(t, $event.target.value)">
                 <option value="">Unassigned</option>
                 <option v-for="bot in botRows" :key="bot.id" :value="bot.id">{{ bot.name }}</option>
               </select>
@@ -93,12 +93,13 @@
         <p data-test="ticket-description">{{ selected.description || '—' }}</p>
         <p class="tm-muted">Status {{ selected.status }} · {{ selected.priority }} · {{ selected.category === 'personal' ? 'Personal' : 'Work' }}</p>
         <label class="tm-assignee">Assignee
-          <select :value="selected.assigneeBotId || ''" data-test="ticket-detail-assignee" :disabled="busy || demo || !isOwner" @change="setAssignee(selected, $event.target.value)">
+          <select :value="selected.assigneeBotId || ''" data-test="ticket-detail-assignee" :disabled="busy || !isOwner" @change="setAssignee(selected, $event.target.value)">
             <option value="">Unassigned</option>
             <option v-for="bot in botRows" :key="bot.id" :value="bot.id">{{ bot.name }}</option>
           </select>
         </label>
         <p class="tm-muted">Comments</p>
+        <p v-if="!ticketNotes.length" class="tm-muted">No comments yet.</p>
         <p v-for="row in ticketNotes" :key="row.id" class="tm-comment" data-test="ticket-comment"><b>{{ row.author }}</b> {{ row.text }}</p>
         <form v-if="!demo" class="tm-row" @submit.prevent="sendComment">
           <input v-model="commentText" data-test="ticket-comment-text" maxlength="4000" />
@@ -230,7 +231,12 @@ const open = async (t) => {
   selected.value = t;
   ticketNotes.value = [];
   commentText.value = '';
-  if (demo.value) return;
+  if (demo.value) {
+    const notes = [];
+    if (t.lastCheckpoint) notes.push({ id: 'demo-checkpoint', author: 'Checkpoint', text: [t.lastCheckpoint.done, t.lastCheckpoint.next].filter(Boolean).join(' · ') });
+    ticketNotes.value = notes;
+    return;
+  }
   try {
     const detail = await teamApi('ticketDetail', { workspaceId: workspaceId.value, ticketId: t.id });
     selected.value = detail.ticket;
@@ -244,14 +250,19 @@ const sendComment = () => run(async () => {
   commentText.value = '';
   await open({ id: ticketId });
 });
-const setAssignee = (ticket, botId) => run(async () => {
+const setAssignee = (ticket, botId) => {
   if (demo.value) {
     ticket.assigneeBotId = botId || null;
+    const row = (board.value.tickets || []).find((item) => item.id === ticket.id);
+    if (row) row.assigneeBotId = botId || null;
+    if (selected.value && selected.value.id === ticket.id) selected.value.assigneeBotId = botId || null;
     return;
   }
-  await teamApi('setTicketAssignee', { workspaceId: workspaceId.value, ticketId: ticket.id, botId: botId || null });
-  if (selected.value && selected.value.id === ticket.id) selected.value = { ...selected.value, assigneeBotId: botId || null };
-});
+  return run(async () => {
+    await teamApi('setTicketAssignee', { workspaceId: workspaceId.value, ticketId: ticket.id, botId: botId || null });
+    if (selected.value && selected.value.id === ticket.id) selected.value = { ...selected.value, assigneeBotId: botId || null };
+  });
+};
 const create = () => run(async () => {
   await teamApi('createTicket', { workspaceId: workspaceId.value, fields: {
     title: form.title, description: form.description, priority: form.priority, category: form.category, status: 'backlog',
