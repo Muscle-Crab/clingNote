@@ -1,7 +1,6 @@
 <template>
   <section v-if="visible" class="tbh" data-test="team-boss-home">
     <h2 class="tbh-title">Team</h2>
-    <button type="button" class="tbh-pause" data-test="team-boss-pause" @click="togglePause">{{ view.paused ? 'Resume all bots' : 'Pause all bots' }}</button>
     <div class="tbh-bots">
       <article v-for="bot in view.bots" :key="bot.id" class="tbh-bot" :data-test="'team-boss-bot-' + bot.id">
         <BotBlob :shape="bot.avatarShape || 'circle'" :color="bot.avatarColor || 'gray'" :size="28" />
@@ -118,11 +117,6 @@ onMounted(() => {
 onBeforeUnmount(() => { if (timer) clearInterval(timer); });
 watch(() => props.uid, load);
 
-const togglePause = async () => {
-  if (props.demoView || !workspaceId.value) return;
-  await teamApi('setWorkspacePaused', { workspaceId: workspaceId.value, paused: !view.value.paused });
-  await load();
-};
 </script>
 
 <style scoped>
@@ -137,5 +131,4 @@ const togglePause = async () => {
 .tbh-shots img { width: 72px; height: 72px; object-fit: cover; border-radius: 10px; }
 .tbh-shots figcaption { font-size: 11px; max-width: 72px; }
 .tbh a { color: inherit; }
-.tbh-pause { margin: 0 0 8px; }
 </style>

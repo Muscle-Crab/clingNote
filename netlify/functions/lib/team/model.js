@@ -50,8 +50,7 @@ async function addHumanMember(db, { workspaceId, uid, displayName, role = 'membe
   await batch.commit();
 }
 
-async function addBotMember(db, { workspaceId, botId, ownerUid, displayName, accountId, role = 'worker', isLead = false, roleCard = null, nowMs = Date.now() }) {
-  if (!accountId) throw err(400, 'BAD_REQUEST', 'accountId required for bots');
+async function addBotMember(db, { workspaceId, botId, ownerUid, displayName, accountId = null, role = 'worker', isLead = false, roleCard = null, nowMs = Date.now() }) {
   const now = nowDate(nowMs);
   const owner = await db.doc(P.member(workspaceId, ownerUid)).get();
   if (!owner.exists || owner.data().type !== 'human' || owner.data().status !== 'active') {
@@ -62,17 +61,21 @@ async function addBotMember(db, { workspaceId, botId, ownerUid, displayName, acc
   const batch = db.batch();
   batch.set(db.doc(P.member(workspaceId, botId)), {
     type: 'bot', uid: null, ownerUid, handle: `${String(displayName || botId).toLowerCase()}-owner`,
-    displayName: displayName || botId, icon: null, platform: 'grok-bot', accountId, role, isLead: !!isLead,
+    displayName: displayName || botId, icon: null, platform: 'grok-bot', accountId: accountId || null, role, isLead: !!isLead,
     roleCard: roleCard || emptyRoleCard(), projectGrants: [], scopes: ['work', 'review'], scopesCeiling: ['work', 'review'], status: 'active',
     avatarShape: look.avatarShape, avatarColor: look.avatarColor,
     createdAt: now, updatedAt: now, version: 1,
   });
   batch.set(db.doc(P.botStatus(workspaceId, botId)), {
-    workspaceId, botId, ownerUid, accountId, activeTicketId: null, activeReviewTicketId: null,
+    workspaceId, botId, ownerUid, accountId: accountId || null, activeTicketId: null, activeReviewTicketId: null,
     leaseId: null, leaseKind: null, leaseExpiresAt: null, leaseMaxUntil: null,
     lastHeartbeatAt: null, lastProgressAt: null, state: 'idle', paused: false, waking: false,
     updatedAt: now, version: 1,
   });
+  if (!accountId) {
+    await batch.commit();
+    return;
+  }
   const poolRef = db.doc(P.pool(workspaceId, accountId));
   const poolSnap = await poolRef.get();
   if (!poolSnap.exists) {

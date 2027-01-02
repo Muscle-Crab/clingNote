@@ -68,7 +68,7 @@ const uid = ref(auth.currentUser?.uid || null);
 const shutOn = ref(false);
 const NO_TABS = ['Login', 'welcome', 'landing', 'onboarding', 'paywall', 'pro-success', 'Landing', 'Discussion'];
 const showTabs = computed(() => !!uid.value && !route.meta.bare && !NO_TABS.includes(route.name) && !/^\/(login|welcome|landing|onboarding|paywall|pro\/)/.test(route.path));
-const showFab = computed(() => showTabs.value && route.name !== 'gate' && route.name !== 'RoomInterior' && !shutOn.value);
+const showFab = computed(() => showTabs.value && route.name !== 'gate' && route.name !== 'RoomInterior' && route.name !== 'team' && route.name !== 'team-mock' && !shutOn.value);
 let mo = null;
 onMounted(() => { try { onAuthStateChanged(auth, (u) => { uid.value = u ? u.uid : null; }); } catch (e) { /* ignore */ }
   const sync = () => { shutOn.value = !!document.querySelector('[data-test="eh-shutdown"]'); }; mo = new MutationObserver(sync); mo.observe(document.body, { childList: true, subtree: true }); sync(); });

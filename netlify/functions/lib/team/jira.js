@@ -27,10 +27,20 @@ async function reassignLive(db, { workspaceId, uid, name, ticketId, botId, nowMs
   const member = await loadHuman(db, workspaceId, uid);
   requireAdmin(member);
   await loadAccessibleTicket(db, workspaceId, ticketId, { type: 'human', id: uid });
+  const before = await db.doc(P.ticket(workspaceId, ticketId)).get();
+  const previousBotId = before.exists ? (before.data().assigneeBotId || null) : null;
   const result = await claims.reassignLiveTicket(db, {
     workspaceId, ticketId, botId, assignedBy: uid, nowMs,
   });
-  await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: 'ticket.reassign', ticketId, detail: { botId }, nowMs });
+  await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: 'ticket.reassign', ticketId, detail: { botId, previousBotId }, nowMs });
+  try {
+    const messages = require('./messages');
+    await messages.postMessage(db, {
+      workspaceId, channelId: messages.ticketChannel(ticketId), ticketId, nowMs,
+      text: previousBotId ? `Reassigned from ${previousBotId} to ${botId}.` : `Assigned to ${botId}.`,
+      author: { id: uid, type: 'human', name: name || member.displayName },
+    });
+  } catch (e) { /* the assignment still stands if the comment cannot be stored */ }
   return result;
 }
 

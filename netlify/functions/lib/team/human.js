@@ -99,21 +99,18 @@ async function setPilotRepo(db, { workspaceId, uid, name, repository, nowMs = Da
 
 async function board(db, { workspaceId, uid }) {
   const member = await loadHuman(db, workspaceId, uid);
-  const [ws, members, tickets, bots, pools] = await Promise.all([
+  const [ws, members, tickets, bots, pools, projects] = await Promise.all([
     db.doc(P.workspace(workspaceId)).get(),
     db.collection(P.members(workspaceId)).get(),
     db.collection(P.tickets(workspaceId)).get(),
     db.collection(P.botStatusCol(workspaceId)).get(),
     db.collection(P.pools(workspaceId)).get(),
+    db.collection(P.projects(workspaceId)).get(),
   ]);
   if (!ws.exists) throw err(404, 'NOT_FOUND', 'Workspace not found');
-  if (member.role === 'owner' || member.role === 'admin') {
-    await seedPilotBots(db, { workspaceId, ownerUid: ws.data().ownerUid });
-  }
-  const seeded = member.role === 'owner' || member.role === 'admin';
-  const membersFresh = seeded ? await db.collection(P.members(workspaceId)).get() : members;
-  const botsFresh = seeded ? await db.collection(P.botStatusCol(workspaceId)).get() : bots;
-  const poolsFresh = seeded ? await db.collection(P.pools(workspaceId)).get() : pools;
+  const membersFresh = members;
+  const botsFresh = bots;
+  const poolsFresh = pools;
   const ticketByIdAll = Object.fromEntries(tickets.docs.map((d) => [d.id, d.data()]));
   const ticketRows = tickets.docs.map((d) => ({ id: d.id, ...d.data() }))
     .filter((t) => !(t.labels || []).includes('personal') && canAccessTicket({ type: 'human', id: uid }, t))
@@ -159,6 +156,12 @@ async function board(db, { workspaceId, uid }) {
     tickets: ticketRows,
     bots: botRows,
     pools: poolsFresh.docs.map((d) => ({ id: d.id, ...d.data() })),
+    projects: projects.docs.map((d) => ({
+      id: d.id,
+      name: d.data().name || d.id,
+      repo: (d.data().repositories && d.data().repositories[0]) || '',
+      branch: d.data().defaultBranch || d.data().targetBranch || 'main',
+    })),
     columns: BOARD,
     dashboard: {
       open: ticketRows.filter((t) => t.status !== 'done').length,
@@ -389,7 +392,66 @@ async function assignTicket(db, { workspaceId, uid, name, ticketId, botId, nowMs
     idempotencyKey: `assign-${ticketId}-${botId}-${nowMs}`, nowMs,
   });
   await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: 'ticket.assign', ticketId, detail: { botId }, nowMs });
+  try {
+    const messages = require('./messages');
+    await messages.postMessage(db, {
+      workspaceId, channelId: messages.ticketChannel(ticketId), ticketId, nowMs,
+      text: `Assigned to ${botId}.`,
+      author: { id: uid, type: 'human', name: name || member.displayName },
+    });
+  } catch (e) { /* assignment still stands if the comment cannot be stored */ }
   return result;
+}
+
+async function setTicketAssignee(db, { workspaceId, uid, name, ticketId, botId, nowMs = Date.now() }) {
+  const member = await loadHuman(db, workspaceId, uid);
+  requireAdmin(member);
+  const snap = await loadHumanTicket(db, workspaceId, ticketId, uid);
+  const ticket = snap.data();
+  const nextBotId = botId || null;
+  const previousBotId = ticket.assigneeBotId || null;
+  if (previousBotId === nextBotId) return { ok: true, ticketId, botId: nextBotId };
+  if (!nextBotId) {
+    if (previousBotId && ticket.status === 'in_progress') {
+      const statusSnap = await db.doc(P.botStatus(workspaceId, previousBotId)).get();
+      const held = statusSnap.exists ? await claims.resolveBotStatus(db, workspaceId, previousBotId, statusSnap.data()) : null;
+      if (held && held.activeTicketId === ticketId) {
+        await claims.forceRelease(db, { workspaceId, botId: previousBotId, nowMs, reason: 'unassigned by owner' });
+      }
+    }
+    await snap.ref.set({ assigneeBotId: null, updatedAt: new Date(nowMs), version: (ticket.version || 1) + 1 }, { merge: true });
+    if (previousBotId) {
+      try {
+        const inbox = require('./inbox');
+        await inbox.enqueue(db, {
+          workspaceId, botId: previousBotId,
+          eventId: `${workspaceId}_${ticketId}_unassigned_${nowMs}_${previousBotId}`,
+          type: 'work.unassigned', ticketId,
+          title: 'Ticket unassigned',
+          body: 'Stop and checkpoint. This ticket was unassigned.',
+          payload: { previousBotId },
+          nowMs,
+        });
+      } catch (e) { /* wake stays best-effort */ }
+    }
+    await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: 'ticket.unassign', ticketId, detail: { previousBotId }, nowMs });
+    try {
+      const messages = require('./messages');
+      await messages.postMessage(db, {
+        workspaceId, channelId: messages.ticketChannel(ticketId), ticketId, nowMs,
+        text: previousBotId ? `Unassigned from ${previousBotId}.` : 'Unassigned.',
+        author: { id: uid, type: 'human', name: name || member.displayName },
+      });
+    } catch (e) { /* unassign still stands */ }
+    return { ok: true, ticketId, botId: null, previousBotId };
+  }
+  if (ticket.status === 'in_progress' && previousBotId && previousBotId !== nextBotId) {
+    return reassignLive(db, { workspaceId, uid, name, ticketId, botId: nextBotId, nowMs });
+  }
+  if (ticket.status === 'backlog') {
+    await snap.ref.set({ status: 'ready', updatedAt: new Date(nowMs) }, { merge: true });
+  }
+  return assignTicket(db, { workspaceId, uid, name, ticketId, botId: nextBotId, nowMs });
 }
 
 async function approveTicket(db, { workspaceId, uid, name, ticketId, nowMs = Date.now() }) {
@@ -435,7 +497,7 @@ async function registerBot(db, { workspaceId, uid, name, bot, nowMs = Date.now()
   if (!displayName) throw err(400, 'BAD_REQUEST', 'Bot name required');
   const botId = bot.botId || `bot_${displayName.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 24)}_${id().slice(0, 4)}`;
   await model.addBotMember(db, {
-    workspaceId, botId, ownerUid: uid, displayName, accountId: bot.accountId || 'acct-grok-1',
+    workspaceId, botId, ownerUid: uid, displayName, accountId: bot.accountId || null,
     role: bot.role === 'reviewer' || bot.role === 'viewer' ? bot.role : 'worker', nowMs,
   });
   const lookPatch = {};
@@ -468,6 +530,33 @@ async function setBotLook(db, { workspaceId, uid, name, botId, avatarShape, avat
   await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: 'bot.look', detail: { botId, ...next }, nowMs });
   const saved = await db.doc(P.member(workspaceId, botId)).get();
   return { botId, ...resolveLook({ type: 'bot', ...saved.data() }) };
+}
+
+function connectMessage({ bot, workspace, key }) {
+  return `Connect to ClingNote at clingnote.netlify.app/mcp. Add https://clingnote.netlify.app/mcp as an MCP server with header Authorization: Bearer ${key}. You are ${bot} on ${workspace}. Call get_me, then set_my_name with your exact Grok Bot name, then set_wake_url if you have a webhook. Then claim a Ready ticket; each ticket says which repo and branch to use.`;
+}
+
+async function createBot(db, { workspaceId, uid, name, bot, nowMs = Date.now() }) {
+  const member = await loadHuman(db, workspaceId, uid);
+  if (member.role !== 'owner') throw err(403, 'FORBIDDEN', 'Only the owner can create a bot');
+  const input = bot || {};
+  const displayName = clip(input.displayName || input.name, 40);
+  if (!displayName) throw err(400, 'BAD_REQUEST', 'Bot name required');
+  const created = await registerBot(db, {
+    workspaceId, uid, name, nowMs,
+    bot: { displayName, role: 'worker', accountId: null },
+  });
+  const issued = await issueKey(db, { workspaceId, uid, botId: created.botId, nowMs });
+  const ws = await db.doc(P.workspace(workspaceId)).get();
+  const workspaceName = (ws.exists && ws.data().name) || workspaceId;
+  return {
+    botId: created.botId,
+    name: displayName,
+    accountId: null,
+    token: issued.token,
+    expiresAt: issued.expiresAt,
+    connectMessage: connectMessage({ bot: displayName, workspace: workspaceName, key: issued.token }),
+  };
 }
 
 async function issueKey(db, { workspaceId, uid, botId, nowMs = Date.now() }) {
@@ -647,7 +736,7 @@ async function ownerHomeView(db, ctx) { return ownerHome(db, ctx); }
 
 const ACTIONS = {
   session, bootstrap, setPilotRepo, board, createTicket, updateTicket, moveTicket, setBlocked,
-  assignTicket, approveTicket, requestChanges, registerBot, setBotLook, issueKey, rotateKey, revokeKeys, setBotScopes, listBotKeys,
+  assignTicket, setTicketAssignee, approveTicket, requestChanges, registerBot, createBot, setBotLook, issueKey, rotateKey, revokeKeys, setBotScopes, listBotKeys,
   setBotPaused, stopBot, ticketDetail, linkPr, approvePrMerge, setMergeApproval, saveGithubToken,
   postMessage, listMessages, listPersonal, createPersonal, importPersonal, acceptPersonalImport,
   taskLockStatus, setTaskLock, completePersonal, emergencyUnlock, noteLockAppsChanged,

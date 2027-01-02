@@ -32,9 +32,23 @@ async function verifyHuman(event, deps) {
   }
 }
 
+const opFromEvent = (event) => {
+  const query = (event && event.queryStringParameters) || {};
+  if (query.op) return query.op;
+  let path = String((event && event.path) || '');
+  try {
+    if (event && event.rawUrl) path = new URL(event.rawUrl).pathname || path;
+  } catch (e) { /* keep event.path */ }
+  path = path.replace(/\/+$/, '') || '/';
+  if (path.endsWith('/.well-known/oauth-authorization-server')) return 'as-metadata';
+  if (path.endsWith('/.well-known/oauth-protected-resource')) return 'resource-metadata';
+  if (path.endsWith('/oauth/register')) return 'register';
+  if (path.endsWith('/oauth/token')) return 'token';
+  return '';
+};
+
 const handler = async (event, deps = {}) => {
-  const query = event.queryStringParameters || {};
-  const op = query.op || '';
+  const op = opFromEvent(event);
   const origin = oauth.originFromEvent(event);
   try {
     if (event.httpMethod === 'GET' && op === 'as-metadata') {
@@ -45,11 +59,13 @@ const handler = async (event, deps = {}) => {
     }
     const db = deps.db || getAdmin().firestore();
     const nowMs = deps.nowMs || Date.now();
-    if (event.httpMethod === 'POST' && op === 'register') {
+    if (op === 'register') {
+      if (event.httpMethod !== 'POST') return reply(405, { error: 'POST required', code: 'METHOD_NOT_ALLOWED' });
       await oauth.rateLimitRegister(db, event, nowMs);
       return reply(201, await oauth.registerClient(db, parseBody(event), nowMs));
     }
-    if (event.httpMethod === 'POST' && op === 'token') {
+    if (op === 'token') {
+      if (event.httpMethod !== 'POST') return reply(405, { error: 'POST required', code: 'METHOD_NOT_ALLOWED' });
       return reply(200, await oauth.exchangeCode(db, parseForm(event), nowMs));
     }
     if (event.httpMethod === 'POST' && (op === 'preview' || op === 'approve' || op === 'deny')) {

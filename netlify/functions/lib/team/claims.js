@@ -475,7 +475,7 @@ async function wakeAssigned(db, opts, result) {
       type: 'work.assigned', ticketId,
       title: 'New work assigned',
       body: 'A ticket was assigned to this bot',
-      payload: { attempt },
+      payload: { attempt, previousBotId: (result && result.previousBotId) || opts.previousBotId || null },
       nowMs: opts.nowMs || Date.now(),
     });
   } catch (e) { /* wake stays best-effort so a down bot URL cannot undo a claim */ }
@@ -578,8 +578,27 @@ async function reassignLiveTicket(db, { workspaceId, ticketId, botId, assignedBy
     return {
       ticketId, key: ticket.key, attempt: attemptNumber, leaseId, fencingToken,
       branch, leaseExpiresAt: expiresAt.toISOString(), leaseMaxUntil: maxUntil.toISOString(),
+      previousBotId: sourceBotId, key: ticket.key, title: ticket.title, status: 'in_progress',
+      repo: ticket.repo || null,
     };
-  }).then((result) => wakeAssigned(db, { workspaceId, botId, nowMs }, result));
+  }).then(async (result) => {
+    const assigned = await wakeAssigned(db, { workspaceId, botId, nowMs }, result);
+    if (result.previousBotId && result.previousBotId !== botId) {
+      try {
+        const inbox = require('./inbox');
+        await inbox.enqueue(db, {
+          workspaceId, botId: result.previousBotId,
+          eventId: `${workspaceId}_${result.ticketId}_unassigned_${result.attempt}_${result.previousBotId}`,
+          type: 'work.unassigned', ticketId: result.ticketId,
+          title: 'Ticket unassigned',
+          body: 'Stop and checkpoint. This ticket was reassigned.',
+          payload: { previousBotId: result.previousBotId, assignedBotId: botId },
+          nowMs,
+        });
+      } catch (e) { /* wake stays best-effort */ }
+    }
+    return assigned;
+  });
 }
 
 async function heartbeat(db, { workspaceId, botId, leaseId, attempt, fencingToken, nowMs = Date.now() }) {
@@ -720,8 +739,10 @@ async function releaseLease(db, { workspaceId, botId, leaseId, attempt, fencingT
       throw err(404, 'NOT_FOUND', 'Ticket not found');
     }
     const wsSnap = await tx.get(db.doc(P.workspace(workspaceId)));
-    const poolSnap = await tx.get(db.doc(P.pool(workspaceId, status.accountId)));
-    const pools = { [status.accountId]: { id: status.accountId, ref: poolSnap.ref, data: poolSnap.exists ? poolSnap.data() : { activeCount: 1, idleBotIds: [] } } };
+    const poolSnap = status.accountId ? await tx.get(db.doc(P.pool(workspaceId, status.accountId))) : null;
+    const pools = status.accountId
+      ? { [status.accountId]: { id: status.accountId, ref: poolSnap.ref, data: poolSnap.exists ? poolSnap.data() : { activeCount: 1, idleBotIds: [] } } }
+      : {};
     const handoffRef = db.collection(P.handoffs(workspaceId, status.activeTicketId)).doc();
     tx.set(handoffRef, {
       done: String(handoff.done), next: String(handoff.next), blockers: String(handoff.blockers || ''),
@@ -775,8 +796,10 @@ async function expireLease(db, { workspaceId, botId, nowMs = Date.now() }) {
     const status = await resolveBotStatus(db, workspaceId, botId, statusSnap.data(), tx);
     if (!status.activeTicketId || !leaseExpired(statusSnap.data(), nowMs)) return { expired: false };
     const ticketSnap = await tx.get(db.doc(P.ticket(workspaceId, status.activeTicketId)));
-    const poolSnap = await tx.get(db.doc(P.pool(workspaceId, status.accountId)));
-    const pools = { [status.accountId]: { id: status.accountId, ref: poolSnap.ref, data: poolSnap.exists ? poolSnap.data() : { activeCount: 1, idleBotIds: [] } } };
+    const poolSnap = status.accountId ? await tx.get(db.doc(P.pool(workspaceId, status.accountId))) : null;
+    const pools = status.accountId
+      ? { [status.accountId]: { id: status.accountId, ref: poolSnap.ref, data: poolSnap.exists ? poolSnap.data() : { activeCount: 1, idleBotIds: [] } } }
+      : {};
     const failures = ticketSnap.exists ? (ticketSnap.data().failureCount || 0) + 1 : 1;
     const urgent = ticketSnap.exists && ticketSnap.data().priority === 'urgent';
     releaseLeaseInTx(tx, db, {
@@ -824,8 +847,10 @@ async function forceRelease(db, { workspaceId, botId, nowMs = Date.now(), reason
     const status = await resolveBotStatus(db, workspaceId, botId, statusSnap.data(), tx);
     if (!status.activeTicketId) return { released: false };
     const ticketSnap = await tx.get(db.doc(P.ticket(workspaceId, status.activeTicketId)));
-    const poolSnap = await tx.get(db.doc(P.pool(workspaceId, status.accountId)));
-    const pools = { [status.accountId]: { id: status.accountId, ref: poolSnap.ref, data: poolSnap.exists ? poolSnap.data() : { activeCount: 1, idleBotIds: [] } } };
+    const poolSnap = status.accountId ? await tx.get(db.doc(P.pool(workspaceId, status.accountId))) : null;
+    const pools = status.accountId
+      ? { [status.accountId]: { id: status.accountId, ref: poolSnap.ref, data: poolSnap.exists ? poolSnap.data() : { activeCount: 1, idleBotIds: [] } } }
+      : {};
     releaseLeaseInTx(tx, db, {
       workspaceId, botId, status, ticketSnap, pools, nowMs, reason,
       markInterrupted: false, blockTicket: false, notifyOwner: true, ws: wsSnap.exists ? wsSnap.data() : null,

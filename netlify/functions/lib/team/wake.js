@@ -238,18 +238,29 @@ async function ticketPayload(db, workspaceId, ticketId, extra = {}) {
   if (extra.test) {
     return {
       type: 'test',
+      event: 'ticket.test',
       ticketId: 'test',
       title: 'Test wake',
       priority: 'normal',
       claimLink: claimLink('test'),
+      boardUrl: `${appOrigin()}/team`,
     };
   }
   const snap = await db.doc(P.ticket(workspaceId, ticketId)).get();
   const ticket = snap.exists ? snap.data() : {};
+  const event = extra.event || 'ticket.assigned';
   return {
-    type: 'assigned',
+    type: event === 'ticket.unassigned' ? 'unassigned' : 'assigned',
+    event,
     ticketId,
+    key: ticket.key || null,
     title: ticket.title || ticketId,
+    status: ticket.status || null,
+    repo: ticket.repo || null,
+    branch: ticket.branch || (ticket.attempt && ticket.attempt.branch) || ticket.previousBranch || null,
+    assignedBotId: extra.assignedBotId !== undefined ? extra.assignedBotId : (ticket.assigneeBotId || null),
+    previousBotId: extra.previousBotId || null,
+    boardUrl: `${appOrigin()}/team`,
     priority: ticket.priority || 'normal',
     claimLink: claimLink(ticketId),
   };
@@ -299,12 +310,23 @@ async function notifyInbox(db, { workspaceId, botId, event, nowMs = Date.now() }
       priority = ticketSnap.data().priority || priority;
     }
   }
+  const assigned = event.type === 'work.assigned' || event.type === 'ticket.assigned';
+  const unassigned = event.type === 'work.unassigned' || event.type === 'ticket.unassigned';
+  const rich = (assigned || unassigned) && event.ticketId
+    ? await ticketPayload(db, workspaceId, event.ticketId, {
+      event: unassigned ? 'ticket.unassigned' : 'ticket.assigned',
+      assignedBotId: unassigned ? null : botId,
+      previousBotId: (event.payload && event.payload.previousBotId) || null,
+    })
+    : null;
   const payload = {
-    type: event.type,
+    ...(rich || {}),
+    type: rich ? rich.type : event.type,
+    event: rich ? rich.event : event.type,
     eventId: event.eventId,
     ticketId: event.ticketId || null,
-    title,
-    priority,
+    title: (rich && rich.title) || title,
+    priority: (rich && rich.priority) || priority,
     claimLink: event.ticketId ? claimLink(event.ticketId) : null,
   };
   let result;
@@ -415,6 +437,24 @@ async function notifyAssignment(db, { workspaceId, botId, ticketId, nowMs = Date
   return result;
 }
 
+async function botSetWakeUrl(db, { workspaceId, botId, wakeUrl, nowMs = Date.now() }) {
+  const bot = await db.doc(P.member(workspaceId, botId)).get();
+  if (!bot.exists || bot.data().type !== 'bot') throw err(404, 'BOT_NOT_FOUND', 'Bot not found');
+  const next = wakeUrl ? await assertWakeUrl(wakeUrl) : null;
+  if (!next) throw err(400, 'BAD_REQUEST', 'Wake URL required');
+  await db.doc(P.member(workspaceId, botId)).set({ wakeUrl: next, updatedAt: new Date(nowMs) }, { merge: true });
+  const secretRef = db.doc(`${P.COL.webhookSecrets}/${botId}`);
+  const before = await secretRef.get();
+  const secret = await loadSecret(db, botId, nowMs);
+  const alreadyShown = before.exists && before.data().deliveredToBot;
+  if (!alreadyShown) await secretRef.set({ deliveredToBot: true, updatedAt: new Date(nowMs) }, { merge: true });
+  await writeAudit(db, {
+    workspaceId, actorType: 'bot', actorId: botId, actorName: bot.data().displayName || botId,
+    action: 'bot.wake_url', detail: { botId, wakeUrl: next }, nowMs,
+  });
+  return alreadyShown ? { botId, wakeUrl: next, secret: null } : { botId, wakeUrl: next, secret };
+}
+
 async function setWakeUrl(db, { workspaceId, uid, name, botId, wakeUrl, nowMs = Date.now() }) {
   const member = await loadHuman(db, workspaceId, uid);
   requireAdmin(member);
@@ -476,5 +516,5 @@ async function retryPending(db, nowMs = Date.now()) {
 module.exports = {
   RETRY_DELAYS_MS, MAX_WAKE_ATTEMPTS, WAKE_TIMEOUT_MS,
   assertWakeUrl, isBlockedAddress, setLookup, signBody, claimLink, notifyAssignment, notifyMention, notifyInbox, resolvePinnedWake, pinnedLookup,
-  setWakeUrl, testWake, retryPending, getWakeSecret, loadSecret,
+  setWakeUrl, botSetWakeUrl, testWake, retryPending, getWakeSecret, loadSecret, ticketPayload,
 };

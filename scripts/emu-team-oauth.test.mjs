@@ -78,7 +78,7 @@ await step('owner authorize creates a verified bot with unused blob look and log
   if (!bot.exists || !bot.data().verified) throw new Error('bot not verified');
   if (bot.data().ownerUid !== owner.uid) throw new Error('bot owner mismatch');
   if (!bot.data().avatarShape || !bot.data().avatarColor) throw new Error('avatar look missing');
-  if (bot.data().accountLabel !== 'Account 1') throw new Error('first identifier should become Account 1');
+  if (bot.data().accountId) throw new Error('oauth bot should be name-only');
   if (JSON.stringify(bot.data()).includes('pixel@example.test')) throw new Error('raw email stored on bot');
   const audit = await db.collection(P.auditCol(ws)).get();
   const joined = audit.docs.some((d) => d.data().action === 'bot.joined' && String(d.data().detail && d.data().detail.message).includes('Pixel joined'));
@@ -148,18 +148,20 @@ await step('oauth register is rate limited per client address', async () => {
   }
 });
 
-await step('authorize links an existing pilot bot instead of duplicating it', async () => {
-  const client = await oauth.registerClient(db, { client_name: 'Nori', redirect_uris: [redirect] });
-  const linked = await oauth.approveAuthorize(db, {
+await step('the same client reconnects to the same bot instead of creating another', async () => {
+  const again = await oauth.approveAuthorize(db, {
     uid: owner.uid, name: owner.name,
     body: {
-      client_id: client.client_id, redirect_uri: redirect, response_type: 'code',
-      scope: 'work', code_challenge: challenge, code_challenge_method: 'S256',
-      bot_name: 'Nori', picked_account_id: 'acct-label-2',
+      client_id: clientId, redirect_uri: redirect, response_type: 'code',
+      scope: 'work review', code_challenge: challenge, code_challenge_method: 'S256',
+      state: 'again',
     },
   });
-  if (linked.botId !== 'bot_nori') throw new Error('expected to link bot_nori, got ' + linked.botId);
-  if (linked.created) throw new Error('should link, not create');
+  if (again.botId !== approveResult.botId) throw new Error('reconnect created a different bot');
+  if (again.created) throw new Error('reconnect should re-link, not create');
+  const members = await db.collection(P.members(ws)).get();
+  const named = members.docs.filter((d) => d.data().type === 'bot' && (d.data().displayName === 'Pixel' || d.data().verifiedName === 'Pixel'));
+  if (named.length !== 1) throw new Error('reconnect duplicated the bot');
 });
 
 await step('missing bot_name uses the registered client_name', async () => {
@@ -172,11 +174,10 @@ await step('missing bot_name uses the registered client_name', async () => {
     },
   });
   if (preview.botName !== 'Ada') throw new Error('expected client_name Ada, got ' + preview.botName);
-  if (preview.needsAccountPicker) throw new Error('registered account email should skip the picker');
-  if (preview.accountLabel !== 'Account 3') throw new Error('next free label should be Account 3, got ' + preview.accountLabel);
+  if (preview.needsAccountPicker) throw new Error('name-only connect should not ask for an account');
 });
 
-await step('the same account email reuses its label and the board never returns the email', async () => {
+await step('approve creates a name-only bot and the board never returns an email', async () => {
   const client = await oauth.registerClient(db, { client_name: 'Bea', redirect_uris: [redirect] });
   const approved = await oauth.approveAuthorize(db, {
     uid: owner.uid, name: owner.name,
@@ -187,35 +188,10 @@ await step('the same account email reuses its label and the board never returns 
     },
   });
   const bot = await db.doc(P.member(ws, approved.botId)).get();
-  if (bot.data().accountLabel !== 'Account 1') throw new Error('same email should reuse Account 1');
+  if (bot.data().displayName !== 'Bea' || bot.data().accountId) throw new Error('bot was not created name-only');
   const board = await dispatch(db, owner, { action: 'board', workspaceId: ws });
   const dumped = JSON.stringify(board);
   if (dumped.includes('pixel@example.test') || dumped.includes('ada@example.test')) throw new Error('board leaked an email');
-  if (!(board.members || []).some((m) => m.accountLabel === 'Account 1')) throw new Error('board missing account label');
-});
-
-await step('no identifier asks for the account picker', async () => {
-  const client = await oauth.registerClient(db, { client_name: 'PickMe', redirect_uris: [redirect] });
-  const preview = await oauth.previewAuthorize(db, {
-    uid: owner.uid,
-    query: {
-      client_id: client.client_id, redirect_uri: redirect, response_type: 'code',
-      scope: 'work', code_challenge: challenge, code_challenge_method: 'S256',
-    },
-  });
-  if (!preview.needsAccountPicker) throw new Error('picker should be required');
-  try {
-    await oauth.approveAuthorize(db, {
-      uid: owner.uid, name: owner.name,
-      body: {
-        client_id: client.client_id, redirect_uri: redirect, response_type: 'code',
-        scope: 'work', code_challenge: challenge, code_challenge_method: 'S256',
-      },
-    });
-    throw new Error('approve without account should fail');
-  } catch (e) {
-    if (e.code !== 'ACCOUNT_REQUIRED') throw e;
-  }
 });
 
 await step('owner revoke still kills OAuth-issued keys', async () => {
