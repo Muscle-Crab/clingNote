@@ -140,9 +140,11 @@ async function submitForReview(db, { workspaceId, botId, ticketId, leaseId, atte
     const status = await claims.resolveBotStatus(db, workspaceId, botId, statusSnap.data(), tx);
     const liveTicket = await tx.get(db.doc(P.ticket(workspaceId, ticketId)));
     const wsSnap = await tx.get(db.doc(P.workspace(workspaceId)));
-    const poolSnap = await tx.get(db.doc(P.pool(workspaceId, status.accountId)));
+    const poolSnap = status.accountId ? await tx.get(db.doc(P.pool(workspaceId, status.accountId))) : null;
     const reviewerStatusSnap = await tx.get(db.doc(P.botStatus(workspaceId, reviewer.id)));
-    const pools = { [status.accountId]: { id: status.accountId, ref: poolSnap.ref, data: poolSnap.exists ? poolSnap.data() : { activeCount: 1, idleBotIds: [] } } };
+    const pools = status.accountId
+      ? { [status.accountId]: { id: status.accountId, ref: poolSnap.ref, data: poolSnap.exists ? poolSnap.data() : { activeCount: 1, idleBotIds: [] } } }
+      : {};
     const ws = wsSnap.exists ? wsSnap.data() : {};
     if (round > 3) {
       tx.set(db.collection(P.handoffs(workspaceId, ticketId)).doc(), {

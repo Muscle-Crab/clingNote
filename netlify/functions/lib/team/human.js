@@ -392,7 +392,66 @@ async function assignTicket(db, { workspaceId, uid, name, ticketId, botId, nowMs
     idempotencyKey: `assign-${ticketId}-${botId}-${nowMs}`, nowMs,
   });
   await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: 'ticket.assign', ticketId, detail: { botId }, nowMs });
+  try {
+    const messages = require('./messages');
+    await messages.postMessage(db, {
+      workspaceId, channelId: messages.ticketChannel(ticketId), ticketId, nowMs,
+      text: `Assigned to ${botId}.`,
+      author: { id: uid, type: 'human', name: name || member.displayName },
+    });
+  } catch (e) { /* assignment still stands if the comment cannot be stored */ }
   return result;
+}
+
+async function setTicketAssignee(db, { workspaceId, uid, name, ticketId, botId, nowMs = Date.now() }) {
+  const member = await loadHuman(db, workspaceId, uid);
+  requireAdmin(member);
+  const snap = await loadHumanTicket(db, workspaceId, ticketId, uid);
+  const ticket = snap.data();
+  const nextBotId = botId || null;
+  const previousBotId = ticket.assigneeBotId || null;
+  if (previousBotId === nextBotId) return { ok: true, ticketId, botId: nextBotId };
+  if (!nextBotId) {
+    if (previousBotId && ticket.status === 'in_progress') {
+      const statusSnap = await db.doc(P.botStatus(workspaceId, previousBotId)).get();
+      const held = statusSnap.exists ? await claims.resolveBotStatus(db, workspaceId, previousBotId, statusSnap.data()) : null;
+      if (held && held.activeTicketId === ticketId) {
+        await claims.forceRelease(db, { workspaceId, botId: previousBotId, nowMs, reason: 'unassigned by owner' });
+      }
+    }
+    await snap.ref.set({ assigneeBotId: null, updatedAt: new Date(nowMs), version: (ticket.version || 1) + 1 }, { merge: true });
+    if (previousBotId) {
+      try {
+        const inbox = require('./inbox');
+        await inbox.enqueue(db, {
+          workspaceId, botId: previousBotId,
+          eventId: `${workspaceId}_${ticketId}_unassigned_${nowMs}_${previousBotId}`,
+          type: 'work.unassigned', ticketId,
+          title: 'Ticket unassigned',
+          body: 'Stop and checkpoint. This ticket was unassigned.',
+          payload: { previousBotId },
+          nowMs,
+        });
+      } catch (e) { /* wake stays best-effort */ }
+    }
+    await writeAudit(db, { workspaceId, actorType: 'human', actorId: uid, actorName: name || member.displayName, action: 'ticket.unassign', ticketId, detail: { previousBotId }, nowMs });
+    try {
+      const messages = require('./messages');
+      await messages.postMessage(db, {
+        workspaceId, channelId: messages.ticketChannel(ticketId), ticketId, nowMs,
+        text: previousBotId ? `Unassigned from ${previousBotId}.` : 'Unassigned.',
+        author: { id: uid, type: 'human', name: name || member.displayName },
+      });
+    } catch (e) { /* unassign still stands */ }
+    return { ok: true, ticketId, botId: null, previousBotId };
+  }
+  if (ticket.status === 'in_progress' && previousBotId && previousBotId !== nextBotId) {
+    return reassignLive(db, { workspaceId, uid, name, ticketId, botId: nextBotId, nowMs });
+  }
+  if (ticket.status === 'backlog') {
+    await snap.ref.set({ status: 'ready', updatedAt: new Date(nowMs) }, { merge: true });
+  }
+  return assignTicket(db, { workspaceId, uid, name, ticketId, botId: nextBotId, nowMs });
 }
 
 async function approveTicket(db, { workspaceId, uid, name, ticketId, nowMs = Date.now() }) {
@@ -438,7 +497,7 @@ async function registerBot(db, { workspaceId, uid, name, bot, nowMs = Date.now()
   if (!displayName) throw err(400, 'BAD_REQUEST', 'Bot name required');
   const botId = bot.botId || `bot_${displayName.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 24)}_${id().slice(0, 4)}`;
   await model.addBotMember(db, {
-    workspaceId, botId, ownerUid: uid, displayName, accountId: bot.accountId || 'acct-grok-1',
+    workspaceId, botId, ownerUid: uid, displayName, accountId: bot.accountId || null,
     role: bot.role === 'reviewer' || bot.role === 'viewer' ? bot.role : 'worker', nowMs,
   });
   const lookPatch = {};
@@ -473,8 +532,8 @@ async function setBotLook(db, { workspaceId, uid, name, botId, avatarShape, avat
   return { botId, ...resolveLook({ type: 'bot', ...saved.data() }) };
 }
 
-function connectMessage({ bot, workspace, project, repo, branch, key }) {
-  return `Connect to ClingNote at clingnote.netlify.app/mcp. Add https://clingnote.netlify.app/mcp as an MCP server with header Authorization: Bearer ${key}. You are ${bot} on ${workspace}, working on project ${project}, repo ${repo}, branch ${branch}. Call get_me and get_current_ticket, then claim a ticket; a ticket's own repo takes priority.`;
+function connectMessage({ bot, workspace, key }) {
+  return `Connect to ClingNote at clingnote.netlify.app/mcp. Add https://clingnote.netlify.app/mcp as an MCP server with header Authorization: Bearer ${key}. You are ${bot} on ${workspace}. Call get_me, then claim a Ready ticket; each ticket says which repo and branch to use. Then call set_wake_url with your webhook URL so you're told when tickets are assigned to you.`;
 }
 
 async function createBot(db, { workspaceId, uid, name, bot, nowMs = Date.now() }) {
@@ -483,58 +542,20 @@ async function createBot(db, { workspaceId, uid, name, bot, nowMs = Date.now() }
   const input = bot || {};
   const displayName = clip(input.displayName || input.name, 40);
   if (!displayName) throw err(400, 'BAD_REQUEST', 'Bot name required');
-  const accountId = clip(input.accountId, 80);
-  if (!accountId) throw err(400, 'BAD_REQUEST', 'Account required');
-  const pool = await db.doc(P.pool(workspaceId, accountId)).get();
-  if (!pool.exists) throw err(400, 'BAD_REQUEST', 'Pick an existing account');
-  const role = input.role === 'reviewer' || input.role === 'viewer' ? input.role : 'worker';
-  let projectId = clip(input.projectId, 40);
-  let projectName = '';
-  let repo = '';
-  let branch = clip(input.branch, 80) || 'main';
-  if (projectId) {
-    const existing = await db.doc(P.project(workspaceId, projectId)).get();
-    if (!existing.exists) throw err(404, 'NOT_FOUND', 'Project not found');
-    projectName = existing.data().name || projectId;
-    repo = (existing.data().repositories && existing.data().repositories[0]) || '';
-    branch = existing.data().defaultBranch || existing.data().targetBranch || branch;
-  } else {
-    repo = clip(input.repoUrl || input.repo, 240);
-    projectName = clip(input.projectName || input.project, 80);
-    if (!projectName) throw err(400, 'BAD_REQUEST', 'Project name required');
-    if (!/^https:\/\//.test(repo)) throw err(400, 'BAD_REQUEST', 'Repo URL must be https');
-    projectId = `p_${projectName.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 24)}_${id().slice(0, 4)}`;
-    await model.createProject(db, {
-      workspaceId, projectId, key: projectName.slice(0, 8).toUpperCase() || 'PRJ',
-      name: projectName, repository: repo, targetBranch: branch, nowMs,
-    });
-  }
   const created = await registerBot(db, {
     workspaceId, uid, name, nowMs,
-    bot: { displayName, role, accountId, githubRepos: repo ? [repo] : [] },
+    bot: { displayName, role: 'worker', accountId: null },
   });
-  await db.doc(P.member(workspaceId, created.botId)).set({
-    githubRepos: repo ? [repo] : [],
-    roleCard: { projects: [projectId], ticketTypes: [], labels: [], skills: [], denyLabels: [], denyProjects: [] },
-    projectId, repo, branch, updatedAt: new Date(nowMs),
-  }, { merge: true });
   const issued = await issueKey(db, { workspaceId, uid, botId: created.botId, nowMs });
   const ws = await db.doc(P.workspace(workspaceId)).get();
   const workspaceName = (ws.exists && ws.data().name) || workspaceId;
   return {
     botId: created.botId,
     name: displayName,
-    role,
-    accountId,
-    projectId,
-    project: projectName,
-    repo,
-    branch,
+    accountId: null,
     token: issued.token,
     expiresAt: issued.expiresAt,
-    connectMessage: connectMessage({
-      bot: displayName, workspace: workspaceName, project: projectName, repo: repo || 'none', branch, key: issued.token,
-    }),
+    connectMessage: connectMessage({ bot: displayName, workspace: workspaceName, key: issued.token }),
   };
 }
 
@@ -715,7 +736,7 @@ async function ownerHomeView(db, ctx) { return ownerHome(db, ctx); }
 
 const ACTIONS = {
   session, bootstrap, setPilotRepo, board, createTicket, updateTicket, moveTicket, setBlocked,
-  assignTicket, approveTicket, requestChanges, registerBot, createBot, setBotLook, issueKey, rotateKey, revokeKeys, setBotScopes, listBotKeys,
+  assignTicket, setTicketAssignee, approveTicket, requestChanges, registerBot, createBot, setBotLook, issueKey, rotateKey, revokeKeys, setBotScopes, listBotKeys,
   setBotPaused, stopBot, ticketDetail, linkPr, approvePrMerge, setMergeApproval, saveGithubToken,
   postMessage, listMessages, listPersonal, createPersonal, importPersonal, acceptPersonalImport,
   taskLockStatus, setTaskLock, completePersonal, emergencyUnlock, noteLockAppsChanged,

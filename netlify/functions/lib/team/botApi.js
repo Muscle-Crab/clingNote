@@ -54,25 +54,16 @@ async function me(db, auth) {
   const status = await db.doc(P.botStatus(auth.workspaceId, auth.botId)).get();
   const ws = await db.doc(P.workspace(auth.workspaceId)).get();
   const resolved = status.exists ? await claims.resolveBotStatus(db, auth.workspaceId, auth.botId, status.data()) : null;
-  const projectIds = (auth.bot.roleCard && auth.bot.roleCard.projects) || [];
-  const projects = [];
-  for (const projectId of projectIds) {
-    const snap = await db.doc(P.project(auth.workspaceId, projectId)).get();
-    if (!snap.exists) continue;
-    projects.push({
-      projectId,
-      name: snap.data().name || projectId,
-      repo: (snap.data().repositories && snap.data().repositories[0]) || auth.bot.repo || null,
-      branch: snap.data().defaultBranch || snap.data().targetBranch || auth.bot.branch || 'main',
-    });
-  }
-  let repo = (projects[0] && projects[0].repo) || auth.bot.repo || null;
-  let branch = (projects[0] && projects[0].branch) || auth.bot.branch || null;
+  const workspaceRepo = (ws.exists && ws.data().pilot && ws.data().pilot.repository) || null;
+  let repo = workspaceRepo;
+  let branch = null;
   const activeTicketId = resolved && resolved.activeTicketId;
   if (activeTicketId && activeTicketId !== 'personal') {
     const ticketSnap = await db.doc(P.ticket(auth.workspaceId, activeTicketId)).get();
     if (ticketSnap.exists && ticketSnap.data().repo) repo = ticketSnap.data().repo;
-    if (ticketSnap.exists && ticketSnap.data().branch) branch = ticketSnap.data().branch;
+    if (ticketSnap.exists && (ticketSnap.data().branch || (ticketSnap.data().attempt && ticketSnap.data().attempt.branch))) {
+      branch = ticketSnap.data().branch || ticketSnap.data().attempt.branch;
+    }
   }
   return {
     botId: auth.botId,
@@ -82,10 +73,10 @@ async function me(db, auth) {
     role: auth.bot.role,
     scopes: auth.scopes,
     workspaceId: auth.workspaceId,
-    projects,
     repo,
     branch,
-    repository: repo || (ws.exists && ws.data().pilot && ws.data().pilot.repository) || null,
+    repository: repo,
+    repoNote: 'Each ticket says which repo and branch to use. If a ticket has no repo, the workspace default repo is used.',
     status: resolved,
   };
 }
@@ -102,9 +93,16 @@ async function currentTicket(db, auth) {
   const handoffs = await db.collection(P.handoffs(auth.workspaceId, status.activeTicketId)).get();
   const notes = handoffs.docs.map((d) => ({ id: d.id, ...d.data() }))
     .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+  const checkpointSnap = await db.collection(P.checkpoints(auth.workspaceId, status.activeTicketId)).get();
+  const checkpoints = checkpointSnap.docs.map((d) => ({ id: d.id, ...d.data() }))
+    .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+  const ticket = ticketSnap.exists ? { id: ticketSnap.id, ...ticketSnap.data() } : null;
+  const checkpoint = checkpoints.length ? checkpoints[checkpoints.length - 1] : (ticket && ticket.lastCheckpoint) || null;
   return {
-    ticket: ticketSnap.exists ? { id: ticketSnap.id, ...ticketSnap.data() } : null,
+    ticket,
     handoff: notes.length ? notes[notes.length - 1] : null,
+    checkpoint,
+    checkpoints,
     lease: status.leaseId ? { leaseId: status.leaseId, attempt: ticketSnap.exists && ticketSnap.data().attempt ? ticketSnap.data().attempt.number : null, expiresAt: status.leaseExpiresAt } : null,
   };
 }
@@ -250,7 +248,7 @@ async function flagStuck(db, auth, { ticketId, reason, nowMs }) {
   const statusSnap = await db.doc(P.botStatus(auth.workspaceId, auth.botId)).get();
   const status = statusSnap.exists ? await claims.resolveBotStatus(db, auth.workspaceId, auth.botId, statusSnap.data()) : {};
   const holds = status.activeTicketId === ticketId || ticket.assigneeBotId === auth.botId;
-  const reviewing = auth.bot.role === 'reviewer' && (status.activeReviewTicketId === ticketId || ticket.status === 'in_review');
+  const reviewing = status.activeReviewTicketId === ticketId || (ticket.status === 'in_review' && ticket.reviewerBotId === auth.botId);
   if (!holds && !reviewing) throw err(403, 'NOT_ASSIGNED', 'Bot must hold the ticket or be reviewing it');
   await ref.set({ stuck: true, stuckReason: String(reason || 'Stuck').slice(0, 240), blocked: true, blockedReason: String(reason || 'Stuck').slice(0, 240), updatedAt: new Date(nowMs) }, { merge: true });
   const ws = await db.doc(P.workspace(auth.workspaceId)).get();
@@ -297,6 +295,12 @@ async function route(db, auth, { method, path, query, body, headers, nowMs = Dat
     requireScope(auth.scopes, 'events:read');
     const inbox = require('./inbox');
     return inbox.ackEvent(db, { workspaceId: auth.workspaceId, botId: auth.botId, eventId: ack[1], nowMs });
+  }
+  if (method === 'POST' && p === '/me/wake-url') {
+    requireScope(auth.scopes, 'workspace:read');
+    return require('./wake').botSetWakeUrl(db, {
+      workspaceId: auth.workspaceId, botId: auth.botId, wakeUrl: body && (body.url || body.wakeUrl), nowMs,
+    });
   }
   if (method === 'GET' && p === '/me') return me(db, auth);
   if (method === 'GET' && p === '/me/current-ticket') return currentTicket(db, auth);

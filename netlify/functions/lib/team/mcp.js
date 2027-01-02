@@ -50,6 +50,7 @@ const TOOLS = [
   { name: 'append_project_decision', description: 'Append a project decision with a reason. Bots cannot change project rules.', inputSchema: { type: 'object', properties: { text: { type: 'string' }, reason: { type: 'string' }, projectId: { type: 'string' } }, required: ['text'] } },
   { name: 'out_of_usage', description: 'Checkpoint if possible, release the ticket without a failure count, and mark this account unavailable.', inputSchema: { type: 'object', properties: { leaseId: { type: 'string' }, attempt: { type: 'number' }, fencingToken: { type: 'string' }, done: { type: 'string' }, next: { type: 'string' }, idempotencyKey: { type: 'string' } } } },
   { name: 'usage_check_in', description: 'Mark this bot account available again after out_of_usage.', inputSchema: { type: 'object', properties: {} } },
+  { name: 'set_wake_url', description: 'Register this bot webhook URL. Returns the signing secret once. Wake posts are signed with that secret.', inputSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] } },
 ];
 
 const rpcResult = (id, result) => ({ jsonrpc: '2.0', id, result });
@@ -87,6 +88,7 @@ async function callTool(db, auth, name, args = {}, nowMs = Date.now()) {
   if (name === 'append_project_decision') return botApi.route(db, auth, { method: 'POST', path: '/project-profile/decisions', body: args, nowMs, headers: {} });
   if (name === 'out_of_usage') return botApi.route(db, auth, { method: 'POST', path: '/out-of-usage', body: args, nowMs, headers: { 'idempotency-key': args.idempotencyKey, 'x-team-lease': args.leaseId, 'x-team-attempt': args.attempt, 'x-team-fencing': args.fencingToken } });
   if (name === 'usage_check_in') return botApi.route(db, auth, { method: 'POST', path: '/usage/check-in', body: args, nowMs, headers: {} });
+  if (name === 'set_wake_url') return botApi.route(db, auth, { method: 'POST', path: '/me/wake-url', body: args, nowMs, headers: {} });
   throw Object.assign(new Error('Unknown tool'), { status: 404, code: 'UNKNOWN_TOOL' });
 }
 
