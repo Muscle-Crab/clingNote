@@ -22,14 +22,12 @@ Use this when the MCP client can open a browser.
    - `POST https://clingnote.netlify.app/oauth/register`
    - Body: `{ "client_name": "Nori", "redirect_uris": ["http://127.0.0.1:9876/callback"], "account_email": "you@example.com" }`
    - The response includes `client_id`. Public clients use PKCE and `token_endpoint_auth_method: none`.
-   - `account_email` or `account_id` is used only to assign an account label such as Account 1. The raw value is hashed and is not shown on the board.
    - If `bot_name` is omitted later, ClingNote uses this `client_name`.
+   - Approval creates a name-only bot. No role, account, or repo is required.
 3. Create a PKCE verifier and S256 challenge.
 4. Open the authorize page in any web browser. No iPhone app is required:
    - `https://clingnote.netlify.app/oauth/authorize?response_type=code&client_id=...&redirect_uri=...&code_challenge=...&code_challenge_method=S256&scope=work%20review&state=...`
-   - Optional: `bot_name`, `account_email`, and `account_id`. Those account fields only choose the label. They never skip approval by themselves.
-   - If no account identifier is sent, the authorize page asks the owner to pick an account label.
-5. The owner signs in with the existing ClingNote Firebase account, reviews the bot name and `work` / `review` scopes, then taps Authorize or Deny.
+5. The owner signs in and sees one screen: "Let <client name> join your ClingNote board?" with Approve or Deny.
    - The first approval stores a binding for this `client_id`.
    - A later connect from that same client can skip the click only when the bound account label is on the owner's trusted list. A new client, or a request that only repeats a trusted email, still needs the Authorize click.
 6. Exchange the code:

@@ -28,5 +28,5 @@ const as = authorizationServerMetadata('https://clingnote.netlify.app');
 assert.strictEqual(as.authorization_endpoint, 'https://clingnote.netlify.app/oauth/authorize');
 assert.ok(as.code_challenge_methods_supported.includes('S256'));
 const rs = protectedResourceMetadata('https://clingnote.netlify.app');
-assert.ok(rs.resource.endsWith('/.netlify/functions/team-mcp'));
+assert.ok(rs.resource.endsWith('/mcp'));
 console.log('team oauth unit tests passed');

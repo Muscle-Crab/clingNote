@@ -35,10 +35,18 @@ assert.ok(nav.includes('data-test="nav-create-bot"') && nav.includes('teamOwner'
 assert.ok(router.includes("path: '/team'"));
 assert.ok(router.includes("path: '/oauth/authorize'"));
 const authorize = fs.readFileSync(new URL('../src/views/BotAuthorizeView.vue', import.meta.url), 'utf8');
-assert.ok(authorize.includes('Sign in with ClingNote'));
-assert.ok(authorize.includes('Authorize') && authorize.includes('Deny'));
+assert.ok(authorize.includes('join your ClingNote board?'));
+assert.ok(authorize.includes('Approve') && authorize.includes('Deny'));
+assert.ok(!authorize.includes('oauth-account-picker'));
 assert.ok(fs.readFileSync(new URL('../docs/bots/SKILL.md', import.meta.url), 'utf8').includes('set_wake_url'));
+assert.ok(fs.readFileSync(new URL('../docs/bots/SKILL.md', import.meta.url), 'utf8').includes('set_my_name'));
 assert.ok(fs.readFileSync(new URL('../docs/bots/SKILL.md', import.meta.url), 'utf8').includes('claim_next'));
+const redirects = fs.readFileSync(new URL('../_redirects', import.meta.url), 'utf8');
+const spaAt = redirects.indexOf('/*');
+for (const rule of ['/.well-known/oauth-authorization-server', '/.well-known/oauth-protected-resource', '/oauth/register', '/oauth/token']) {
+  const at = redirects.indexOf(rule);
+  assert.ok(at >= 0 && at < spaAt, rule + ' must precede the SPA fallback');
+}
 assert.ok(!router.includes("demo === '1'"), 'demo query must not skip auth');
 assert.ok(router.includes("requiresAuth && !currentUser"));
 console.log('team ui static checks passed');

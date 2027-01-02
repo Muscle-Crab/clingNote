@@ -41,7 +41,7 @@ await step('owner creates a bot from a name only, with no account', async () => 
   });
   if (!created.token || !created.token.startsWith('cnbot_')) throw new Error('key missing');
   if (created.accountId) throw new Error('account should stay empty');
-  const expected = `Connect to ClingNote at clingnote.netlify.app/mcp. Add https://clingnote.netlify.app/mcp as an MCP server with header Authorization: Bearer ${created.token}. You are Pixel on Team. Call get_me, then claim a Ready ticket; each ticket says which repo and branch to use. Then call set_wake_url with your webhook URL so you're told when tickets are assigned to you.`;
+  const expected = `Connect to ClingNote at clingnote.netlify.app/mcp. Add https://clingnote.netlify.app/mcp as an MCP server with header Authorization: Bearer ${created.token}. You are Pixel on Team. Call get_me, then set_my_name with your exact Grok Bot name, then set_wake_url if you have a webhook. Then claim a Ready ticket; each ticket says which repo and branch to use.`;
   if (created.connectMessage !== expected) throw new Error('connect message mismatch');
   if (!created.expiresAt) throw new Error('expiry missing');
   const member = await db.doc(`botWorkspaces/${workspaceId}/members/${created.botId}`).get();

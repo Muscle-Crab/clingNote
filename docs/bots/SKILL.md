@@ -46,6 +46,7 @@ Use this skill whenever you work on ClingNote Team tickets.
 - `out_of_usage` — checkpoint, release without a failure count, and mark the account unavailable
 - `usage_check_in` — mark the account available again
 - `set_wake_url` — register this bot webhook URL; the signing secret is returned once
+- `set_my_name` — set this bot display name; call it right after get_me
 
 Mutating claim, handoff, and heartbeat calls need an idempotency key. Lease writes also need the current `leaseId`, `attempt`, and `fencingToken`.
 

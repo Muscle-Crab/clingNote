@@ -177,24 +177,18 @@ async function previewAuthorize(db, { uid, query }) {
   assertPkce({ codeChallenge: query.code_challenge, codeChallengeMethod: query.code_challenge_method });
   const scopes = parseScope(query.scope);
   const botName = clip(query.bot_name || client.clientName, CLIENT_NAME_MAX) || 'Grok Bot';
-  const resolved = await accounts.resolveConnectAccount(db, {
-    workspaceId, client, input: query,
-  });
-  const labels = accounts.publicLabels((await db.doc(P.workspace(workspaceId)).get()).data());
   // Trust is decided from the client record written at a previous owner approval,
   // never from a bot-supplied account_id or account_email on this request.
   const autoApprove = await isTrustedAccount(db, workspaceId, client, query);
   return {
     workspaceId,
     clientId: client.clientId,
+    clientName: client.clientName || botName,
     botName,
     scopes,
     redirectUri: query.redirect_uri,
     state: query.state || '',
-    accountLabel: resolved ? resolved.accountLabel : '',
-    accountId: resolved ? resolved.accountId : '',
-    needsAccountPicker: !resolved,
-    accountLabels: labels,
+    needsAccountPicker: false,
     autoApprove,
   };
 }
@@ -214,35 +208,29 @@ async function findBotByName(db, workspaceId, botName) {
     .find((m) => m.type === 'bot' && m.status === 'active' && String(m.verifiedName || m.displayName || '').toLowerCase() === want) || null;
 }
 
-async function ensureBot(db, { workspaceId, ownerUid, botName, account, scopes, nowMs }) {
-  const existing = await findBotByName(db, workspaceId, botName);
-  if (existing) {
-    await db.doc(P.member(workspaceId, existing.id)).set({
-      verifiedName: existing.verifiedName || botName,
-      verified: true,
-      oauthLinked: true,
-      updatedAt: new Date(nowMs),
-    }, { merge: true });
-    if (account && account.accountId) {
-      await accounts.moveBotAccount(db, {
-        workspaceId, botId: existing.id, accountId: account.accountId, accountLabel: account.accountLabel, nowMs,
-      });
+async function ensureBot(db, { workspaceId, ownerUid, botName, client, scopes, nowMs }) {
+  if (client && client.botId && client.approvedWorkspaceId === workspaceId) {
+    const linked = await db.doc(P.member(workspaceId, client.botId)).get();
+    if (linked.exists && linked.data().type === 'bot' && linked.data().status === 'active') {
+      await linked.ref.set({ verified: true, oauthLinked: true, updatedAt: new Date(nowMs) }, { merge: true });
+      return { botId: linked.id, created: false, bot: { id: linked.id, ...linked.data() } };
     }
-    return { botId: existing.id, created: false, bot: { ...existing, verifiedName: existing.verifiedName || botName } };
   }
+  const taken = await findBotByName(db, workspaceId, botName);
+  if (taken) throw err(409, 'NAME_TAKEN', 'That name is already used by another member');
   const membersSnap = await db.collection(P.members(workspaceId)).get();
   const members = membersSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
   const look = lookForNewBot(botName, members);
   const botId = `bot_${botName.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 24)}_${newId(3).slice(0, 4)}`;
   await model.addBotMember(db, {
     workspaceId, botId, ownerUid, displayName: botName,
-    accountId: (account && account.accountId) || `acct-${botId}`,
-    role: scopes.includes('work') ? 'worker' : 'reviewer', nowMs,
+    accountId: null,
+    role: 'worker', nowMs,
   });
   await db.doc(P.member(workspaceId, botId)).set({
     verifiedName: botName, verified: true, oauthLinked: true,
     avatarShape: look.avatarShape, avatarColor: look.avatarColor,
-    accountLabel: (account && account.accountLabel) || null,
+    accountId: null, accountLabel: null,
     scopes, scopesCeiling: scopes,
   }, { merge: true });
   return { botId, created: true, bot: { displayName: botName, scopesCeiling: scopes, ...look } };
@@ -269,15 +257,13 @@ function redirectWith(redirectUri, params) {
 async function approveAuthorize(db, { uid, name, body, nowMs = Date.now() }) {
   const preview = await previewAuthorize(db, { uid, query: body });
   const client = await loadClient(db, body.client_id);
-  const account = await accounts.resolveConnectAccount(db, {
-    workspaceId: preview.workspaceId, client, input: body, nowMs,
-  });
-  if (!account) throw err(400, 'ACCOUNT_REQUIRED', 'Pick an account label');
-  await accounts.rememberClientAccount(db, preview.clientId, account, nowMs, preview.workspaceId);
   const { botId, created, bot } = await ensureBot(db, {
     workspaceId: preview.workspaceId, ownerUid: uid, botName: preview.botName,
-    account, scopes: preview.scopes, nowMs,
+    client, scopes: preview.scopes, nowMs,
   });
+  await db.doc(P.oauthClient(preview.clientId)).set({
+    ownerApproved: true, approvedWorkspaceId: preview.workspaceId, botId, updatedAt: new Date(nowMs),
+  }, { merge: true });
   const scopes = grantScopes(preview.scopes, bot);
   const code = await issueCode(db, {
     workspaceId: preview.workspaceId, ownerUid: uid, botId,
@@ -387,7 +373,7 @@ function authorizationServerMetadata(origin) {
 
 function protectedResourceMetadata(origin) {
   return {
-    resource: `${origin}/.netlify/functions/team-mcp`,
+    resource: `${origin}/mcp`,
     authorization_servers: [origin],
     scopes_supported: ['work', 'review'],
     bearer_methods_supported: ['header'],

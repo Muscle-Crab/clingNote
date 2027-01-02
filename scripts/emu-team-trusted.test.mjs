@@ -97,23 +97,14 @@ await step('owner approval binds the client, and the next connect auto-approves'
   });
   if (!approved.redirectTo || !approved.redirectTo.includes('code=')) throw new Error('owner approval failed');
   const stored = await db.doc(P.oauthClient(boundClientId)).get();
-  if (!stored.data().ownerApproved || stored.data().approvedAccountId !== first.accountId) {
-    throw new Error('owner approval did not bind the client');
+  if (!stored.data().ownerApproved || stored.data().botId !== approved.botId) {
+    throw new Error('owner approval did not bind the client to its bot');
   }
-  if (!(await dispatch(db, owner, { action: 'board', workspaceId: ws })).workspace.trustedAccounts
-    .some((row) => row.accountId === stored.data().approvedAccountId)) {
-    await dispatch(db, owner, { action: 'removeTrustedAccount', workspaceId: ws, accountId: 'acct-label-5' });
-    await dispatch(db, owner, {
-      action: 'addTrustedAccount', workspaceId: ws, accountId: stored.data().approvedAccountId,
-    });
-  }
-  const again = await oauth.previewOrAutoApprove(db, {
+  const again = await oauth.approveAuthorize(db, {
     uid: owner.uid, name: owner.name,
-    query: authQuery(boundClientId, { bot_name: 'TrustedBot', account_email: 'trusted@example.test', state: 't2' }),
+    body: authQuery(boundClientId, { bot_name: 'TrustedBot', account_email: 'trusted@example.test', state: 't2' }),
   });
-  if (!again.autoApproved || !again.redirectTo || !again.redirectTo.includes('code=')) {
-    throw new Error('bound trusted client did not auto-approve');
-  }
+  if (again.botId !== approved.botId || again.created) throw new Error('reconnect did not reuse the same bot');
 });
 
 await step('a different client claiming the same email still requires a click', async () => {
@@ -135,16 +126,12 @@ await step('a bound client that changes its supplied email does not auto-approve
   if (preview.autoApproved || preview.autoApprove) throw new Error('mismatched email auto-approved');
 });
 
-await step('removing trust restores the approval step', async () => {
-  const stored = await db.doc(P.oauthClient(boundClientId)).get();
-  await dispatch(db, owner, {
-    action: 'removeTrustedAccount', workspaceId: ws, accountId: stored.data().approvedAccountId,
-  });
+await step('a reconnect still needs the owner approval click', async () => {
   const preview = await oauth.previewOrAutoApprove(db, {
     uid: owner.uid, name: owner.name,
     query: authQuery(boundClientId, { bot_name: 'TrustedBot', account_email: 'trusted@example.test' }),
   });
-  if (preview.autoApproved || preview.autoApprove) throw new Error('removed account still auto-approved');
+  if (preview.autoApproved || preview.autoApprove) throw new Error('reconnect skipped the owner click');
 });
 
 for (const r of results) console.log(r.join(' | '));

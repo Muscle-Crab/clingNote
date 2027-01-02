@@ -49,8 +49,41 @@ async function authenticate(db, rawToken, nowMs = Date.now()) {
   return { ...ident, bot, scopes: allowedScopes(bot, ident.scopes) };
 }
 
-async function me(db, auth) {
+function cleanBotName(raw) {
+  const name = String(raw == null ? '' : raw).trim();
+  if (!name || name.length > 40) throw err(400, 'BAD_REQUEST', 'Name must be 1 to 40 characters');
+  if (/[\u0000-\u001F\u007F]/.test(name)) throw err(400, 'BAD_REQUEST', 'Name cannot contain control characters');
+  return name;
+}
+
+async function setMyName(db, auth, { name, nowMs = Date.now() }) {
   requireScope(auth.scopes, 'workspace:read');
+  const next = cleanBotName(name);
+  const members = await db.collection(P.members(auth.workspaceId)).get();
+  const taken = members.docs.some((doc) => {
+    if (doc.id === auth.botId) return false;
+    const row = doc.data() || {};
+    const labels = [row.displayName, row.verifiedName].filter(Boolean).map((value) => String(value).trim().toLowerCase());
+    return labels.includes(next.toLowerCase());
+  });
+  if (taken) throw err(409, 'NAME_TAKEN', 'That name is already used by another member');
+  const ref = db.doc(P.member(auth.workspaceId, auth.botId));
+  const snap = await ref.get();
+  if (!snap.exists || snap.data().type !== 'bot') throw err(404, 'BOT_NOT_FOUND', 'Bot not found');
+  const previous = snap.data().verifiedName || snap.data().displayName || auth.botId;
+  await ref.set({ displayName: next, verifiedName: next, updatedAt: new Date(nowMs) }, { merge: true });
+  await writeAudit(db, {
+    workspaceId: auth.workspaceId, actorType: 'bot', actorId: auth.botId, actorName: next,
+    action: 'bot.rename', detail: { from: previous, to: next }, nowMs,
+  });
+  auth.bot.displayName = next;
+  auth.bot.verifiedName = next;
+  return { botId: auth.botId, name: next };
+}
+
+async function me(db, auth, { name, nowMs = Date.now() } = {}) {
+  requireScope(auth.scopes, 'workspace:read');
+  if (name != null && String(name).trim()) await setMyName(db, auth, { name, nowMs });
   const status = await db.doc(P.botStatus(auth.workspaceId, auth.botId)).get();
   const ws = await db.doc(P.workspace(auth.workspaceId)).get();
   const resolved = status.exists ? await claims.resolveBotStatus(db, auth.workspaceId, auth.botId, status.data()) : null;
@@ -302,7 +335,8 @@ async function route(db, auth, { method, path, query, body, headers, nowMs = Dat
       workspaceId: auth.workspaceId, botId: auth.botId, wakeUrl: body && (body.url || body.wakeUrl), nowMs,
     });
   }
-  if (method === 'GET' && p === '/me') return me(db, auth);
+  if (method === 'POST' && p === '/me/name') return setMyName(db, auth, { name: body && body.name, nowMs });
+  if (method === 'GET' && p === '/me') return me(db, auth, { name: query && query.name, nowMs });
   if (method === 'GET' && p === '/me/current-ticket') return currentTicket(db, auth);
   if (method === 'GET' && p === '/tickets') return listTickets(db, auth, query || {});
   const ticketGet = /^\/tickets\/([^/]+)$/.exec(p);
@@ -502,4 +536,4 @@ async function route(db, auth, { method, path, query, body, headers, nowMs = Dat
   throw err(404, 'NOT_FOUND', 'Unknown bot route');
 }
 
-module.exports = { authenticate, route, allowedScopes, ROLE_SCOPES, me, currentTicket };
+module.exports = { authenticate, route, allowedScopes, ROLE_SCOPES, me, currentTicket, setMyName };

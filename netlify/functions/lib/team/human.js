@@ -533,7 +533,7 @@ async function setBotLook(db, { workspaceId, uid, name, botId, avatarShape, avat
 }
 
 function connectMessage({ bot, workspace, key }) {
-  return `Connect to ClingNote at clingnote.netlify.app/mcp. Add https://clingnote.netlify.app/mcp as an MCP server with header Authorization: Bearer ${key}. You are ${bot} on ${workspace}. Call get_me, then claim a Ready ticket; each ticket says which repo and branch to use. Then call set_wake_url with your webhook URL so you're told when tickets are assigned to you.`;
+  return `Connect to ClingNote at clingnote.netlify.app/mcp. Add https://clingnote.netlify.app/mcp as an MCP server with header Authorization: Bearer ${key}. You are ${bot} on ${workspace}. Call get_me, then set_my_name with your exact Grok Bot name, then set_wake_url if you have a webhook. Then claim a Ready ticket; each ticket says which repo and branch to use.`;
 }
 
 async function createBot(db, { workspaceId, uid, name, bot, nowMs = Date.now() }) {

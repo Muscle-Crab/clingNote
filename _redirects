@@ -1,4 +1,9 @@
 /robots.txt   /robots.txt   200
 /sitemap.xml  /sitemap.xml  200
 /og-image.png /og-image.png 200
+/.well-known/oauth-authorization-server  /.netlify/functions/team-oauth?op=as-metadata  200!
+/.well-known/oauth-protected-resource    /.netlify/functions/team-oauth?op=resource-metadata  200!
+/oauth/register  /.netlify/functions/team-oauth?op=register  200!
+/oauth/token     /.netlify/functions/team-oauth?op=token  200!
+/mcp             /.netlify/functions/team-mcp  200!
 /*    /index.html   200
