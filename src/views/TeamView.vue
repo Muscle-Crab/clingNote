@@ -39,10 +39,45 @@
         </div>
       </div>
       <p v-if="issuedKey" class="tm-key" data-test="team-issued-key">New key {{ issuedKey.prefix }}… shown once: {{ issuedKey.token }}</p>
+      <div v-if="botFormOpen && isOwner" class="tm-panel" data-test="team-create-bot-form">
+        <label>Name <input v-model="botForm.name" data-test="team-bot-name" maxlength="40" /></label>
+        <label>Role
+          <select v-model="botForm.role" data-test="team-bot-role">
+            <option value="worker">Worker</option>
+            <option value="reviewer">Reviewer</option>
+            <option value="viewer">Viewer</option>
+          </select>
+        </label>
+        <label>Account
+          <select v-model="botForm.accountId" data-test="team-bot-account">
+            <option value="">Choose account</option>
+            <option v-for="pool in (board.pools || [])" :key="pool.id" :value="pool.id">{{ poolLabel(pool.id) }}</option>
+          </select>
+        </label>
+        <label>Project
+          <select v-model="botForm.projectId" data-test="team-bot-project">
+            <option value="">New project</option>
+            <option v-for="row in (board.projects || [])" :key="row.id" :value="row.id">{{ row.name }}</option>
+          </select>
+        </label>
+        <template v-if="!botForm.projectId">
+          <label>Project name <input v-model="botForm.projectName" data-test="team-bot-project-name" maxlength="80" /></label>
+          <label>Repo URL <input v-model="botForm.repoUrl" data-test="team-bot-repo" maxlength="240" placeholder="https://" /></label>
+          <label>Branch <input v-model="botForm.branch" data-test="team-bot-branch" maxlength="80" /></label>
+        </template>
+        <button type="button" class="tm-btn" data-test="team-bot-save" :disabled="busy" @click="createBot">Create</button>
+        <button type="button" class="tm-mini" @click="botFormOpen = false">Cancel</button>
+      </div>
+      <div v-if="createdBot" class="tm-panel" data-test="team-bot-connect">
+        <p class="tm-connect" data-test="team-bot-message">{{ createdBot.connectMessage }}</p>
+        <button type="button" class="tm-mini" data-test="team-bot-copy" @click="copyConnect">Copy</button>
+        <p class="tm-muted" data-test="team-bot-expiry">Expires {{ expiryLabel(createdBot.expiresAt) }}</p>
+      </div>
       <p v-if="isOwner && wakeSecret" class="tm-key" data-test="team-wake-secret">Wake signing secret: {{ wakeSecret }}</p>
       <p class="tm-muted" data-test="team-dashboard">Open {{ (board.dashboard && board.dashboard.open) || 0 }} · Review {{ (board.dashboard && board.dashboard.review) || 0 }} · Blocked {{ (board.dashboard && board.dashboard.blocked) || 0 }}</p>
       <div class="tm-tools">
         <button type="button" class="tm-btn" data-test="team-new" :disabled="busy" @click="creating = true">New ticket</button>
+        <button v-if="isOwner" type="button" class="tm-btn" data-test="team-create-bot" :disabled="busy || demo" @click="botFormOpen = true">Create bot</button>
         <button type="button" class="tm-mini" data-test="team-messages" @click="openMessages('general')">Messages</button>
         <button type="button" class="tm-mini" data-test="team-personal" @click="openPersonal">Personal</button>
         <label class="tm-filter">Filter
@@ -258,6 +293,38 @@ const columns = [
 ];
 
 const issuedKey = ref(null);
+const botFormOpen = ref(false);
+const createdBot = ref(null);
+const botForm = reactive({ name: '', role: 'worker', accountId: '', projectId: '', projectName: '', repoUrl: '', branch: 'main' });
+const poolLabel = (accountId) => {
+  const found = ((board.value.workspace && board.value.workspace.accountLabels) || []).find((row) => row.id === accountId);
+  return found ? found.label : accountId;
+};
+const expiryLabel = (value) => {
+  if (!value) return '';
+  const date = value.toDate ? value.toDate() : new Date(value);
+  return Number.isNaN(date.getTime()) ? String(value) : date.toISOString().slice(0, 10);
+};
+const copyConnect = async () => {
+  if (!createdBot.value || !createdBot.value.connectMessage) return;
+  await navigator.clipboard.writeText(createdBot.value.connectMessage);
+};
+const createBot = () => run(async () => {
+  const created = await teamApi('createBot', {
+    workspaceId: workspaceId.value,
+    bot: {
+      displayName: botForm.name,
+      role: botForm.role,
+      accountId: botForm.accountId,
+      projectId: botForm.projectId || undefined,
+      projectName: botForm.projectName,
+      repoUrl: botForm.repoUrl,
+      branch: botForm.branch,
+    },
+  });
+  createdBot.value = created;
+  botFormOpen.value = false;
+});
 const trustedDraft = ref('');
 const trustedAccounts = computed(() => (board.value.workspace && board.value.workspace.trustedAccounts) || []);
 const botRows = computed(() => (board.value.members || []).filter((m) => m.type === 'bot').map((m) => {
@@ -308,6 +375,7 @@ const load = async () => {
     const ws = (s.workspaces || [])[0];
     if (!ws) { workspaceId.value = ''; return; }
     applyBoard(await teamApi('board', { workspaceId: ws.id || ws.workspaceId }));
+    if (isOwner.value && route.query.create === 'bot') botFormOpen.value = true;
   } catch (e) { error.value = e.message; }
   finally { busy.value = false; }
 };
@@ -502,6 +570,8 @@ onBeforeUnmount(() => {
 .tm-muted { color: #8791A5; font-size: 13px; }
 .tm-start { padding: 12px 0; }
 .tm-bots { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+.tm-connect { white-space: pre-wrap; word-break: break-word; font-size: 13px; }
+.tm-panel label { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; font-size: 13px; }
 .tm-bot { display: flex; align-items: center; gap: 8px; min-height: 40px; flex-wrap: wrap; }
 .tm-bot-ico { width: 28px; text-align: center; }
 .tm-bot-name { font-weight: 700; font-size: 14px; }

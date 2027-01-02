@@ -41,6 +41,9 @@ assert.ok(view.includes('v-if="isOwner" class="tm-filter tm-filter--repo">Defaul
 assert.ok(!view.includes('v-for="project in'));
 assert.ok(!fs.readFileSync(new URL('../src/utils/teamDemo.js', import.meta.url), 'utf8').includes('General'));
 assert.ok(nav.includes('data-test="nav-team"') && nav.includes('teamVisible'));
+assert.ok(nav.includes('data-test="nav-create-bot"') && nav.includes('teamOwner'));
+assert.ok(view.includes('data-test="team-create-bot"') && view.includes('createBot') && view.includes('team-bot-copy'));
+assert.ok(view.includes('value="personal"') && view.includes('value="work"'));
 assert.ok(router.includes("path: '/team'"));
 assert.ok(router.includes("path: '/oauth/authorize'"));
 const authorize = fs.readFileSync(new URL('../src/views/BotAuthorizeView.vue', import.meta.url), 'utf8');

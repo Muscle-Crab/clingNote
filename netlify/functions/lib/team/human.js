@@ -99,21 +99,18 @@ async function setPilotRepo(db, { workspaceId, uid, name, repository, nowMs = Da
 
 async function board(db, { workspaceId, uid }) {
   const member = await loadHuman(db, workspaceId, uid);
-  const [ws, members, tickets, bots, pools] = await Promise.all([
+  const [ws, members, tickets, bots, pools, projects] = await Promise.all([
     db.doc(P.workspace(workspaceId)).get(),
     db.collection(P.members(workspaceId)).get(),
     db.collection(P.tickets(workspaceId)).get(),
     db.collection(P.botStatusCol(workspaceId)).get(),
     db.collection(P.pools(workspaceId)).get(),
+    db.collection(P.projects(workspaceId)).get(),
   ]);
   if (!ws.exists) throw err(404, 'NOT_FOUND', 'Workspace not found');
-  if (member.role === 'owner' || member.role === 'admin') {
-    await seedPilotBots(db, { workspaceId, ownerUid: ws.data().ownerUid });
-  }
-  const seeded = member.role === 'owner' || member.role === 'admin';
-  const membersFresh = seeded ? await db.collection(P.members(workspaceId)).get() : members;
-  const botsFresh = seeded ? await db.collection(P.botStatusCol(workspaceId)).get() : bots;
-  const poolsFresh = seeded ? await db.collection(P.pools(workspaceId)).get() : pools;
+  const membersFresh = members;
+  const botsFresh = bots;
+  const poolsFresh = pools;
   const ticketByIdAll = Object.fromEntries(tickets.docs.map((d) => [d.id, d.data()]));
   const ticketRows = tickets.docs.map((d) => ({ id: d.id, ...d.data() }))
     .filter((t) => !(t.labels || []).includes('personal') && canAccessTicket({ type: 'human', id: uid }, t))
@@ -159,6 +156,12 @@ async function board(db, { workspaceId, uid }) {
     tickets: ticketRows,
     bots: botRows,
     pools: poolsFresh.docs.map((d) => ({ id: d.id, ...d.data() })),
+    projects: projects.docs.map((d) => ({
+      id: d.id,
+      name: d.data().name || d.id,
+      repo: (d.data().repositories && d.data().repositories[0]) || '',
+      branch: d.data().defaultBranch || d.data().targetBranch || 'main',
+    })),
     columns: BOARD,
     dashboard: {
       open: ticketRows.filter((t) => t.status !== 'done').length,
@@ -470,6 +473,71 @@ async function setBotLook(db, { workspaceId, uid, name, botId, avatarShape, avat
   return { botId, ...resolveLook({ type: 'bot', ...saved.data() }) };
 }
 
+function connectMessage({ bot, workspace, project, repo, branch, key }) {
+  return `Connect to ClingNote at clingnote.netlify.app/mcp. Add https://clingnote.netlify.app/mcp as an MCP server with header Authorization: Bearer ${key}. You are ${bot} on ${workspace}, working on project ${project}, repo ${repo}, branch ${branch}. Call get_me and get_current_ticket, then claim a ticket; a ticket's own repo takes priority.`;
+}
+
+async function createBot(db, { workspaceId, uid, name, bot, nowMs = Date.now() }) {
+  const member = await loadHuman(db, workspaceId, uid);
+  if (member.role !== 'owner') throw err(403, 'FORBIDDEN', 'Only the owner can create a bot');
+  const input = bot || {};
+  const displayName = clip(input.displayName || input.name, 40);
+  if (!displayName) throw err(400, 'BAD_REQUEST', 'Bot name required');
+  const accountId = clip(input.accountId, 80);
+  if (!accountId) throw err(400, 'BAD_REQUEST', 'Account required');
+  const pool = await db.doc(P.pool(workspaceId, accountId)).get();
+  if (!pool.exists) throw err(400, 'BAD_REQUEST', 'Pick an existing account');
+  const role = input.role === 'reviewer' || input.role === 'viewer' ? input.role : 'worker';
+  let projectId = clip(input.projectId, 40);
+  let projectName = '';
+  let repo = '';
+  let branch = clip(input.branch, 80) || 'main';
+  if (projectId) {
+    const existing = await db.doc(P.project(workspaceId, projectId)).get();
+    if (!existing.exists) throw err(404, 'NOT_FOUND', 'Project not found');
+    projectName = existing.data().name || projectId;
+    repo = (existing.data().repositories && existing.data().repositories[0]) || '';
+    branch = existing.data().defaultBranch || existing.data().targetBranch || branch;
+  } else {
+    repo = clip(input.repoUrl || input.repo, 240);
+    projectName = clip(input.projectName || input.project, 80);
+    if (!projectName) throw err(400, 'BAD_REQUEST', 'Project name required');
+    if (!/^https:\/\//.test(repo)) throw err(400, 'BAD_REQUEST', 'Repo URL must be https');
+    projectId = `p_${projectName.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 24)}_${id().slice(0, 4)}`;
+    await model.createProject(db, {
+      workspaceId, projectId, key: projectName.slice(0, 8).toUpperCase() || 'PRJ',
+      name: projectName, repository: repo, targetBranch: branch, nowMs,
+    });
+  }
+  const created = await registerBot(db, {
+    workspaceId, uid, name, nowMs,
+    bot: { displayName, role, accountId, githubRepos: repo ? [repo] : [] },
+  });
+  await db.doc(P.member(workspaceId, created.botId)).set({
+    githubRepos: repo ? [repo] : [],
+    roleCard: { projects: [projectId], ticketTypes: [], labels: [], skills: [], denyLabels: [], denyProjects: [] },
+    projectId, repo, branch, updatedAt: new Date(nowMs),
+  }, { merge: true });
+  const issued = await issueKey(db, { workspaceId, uid, botId: created.botId, nowMs });
+  const ws = await db.doc(P.workspace(workspaceId)).get();
+  const workspaceName = (ws.exists && ws.data().name) || workspaceId;
+  return {
+    botId: created.botId,
+    name: displayName,
+    role,
+    accountId,
+    projectId,
+    project: projectName,
+    repo,
+    branch,
+    token: issued.token,
+    expiresAt: issued.expiresAt,
+    connectMessage: connectMessage({
+      bot: displayName, workspace: workspaceName, project: projectName, repo: repo || 'none', branch, key: issued.token,
+    }),
+  };
+}
+
 async function issueKey(db, { workspaceId, uid, botId, nowMs = Date.now() }) {
   const member = await loadHuman(db, workspaceId, uid);
   requireAdmin(member);
@@ -647,7 +715,7 @@ async function ownerHomeView(db, ctx) { return ownerHome(db, ctx); }
 
 const ACTIONS = {
   session, bootstrap, setPilotRepo, board, createTicket, updateTicket, moveTicket, setBlocked,
-  assignTicket, approveTicket, requestChanges, registerBot, setBotLook, issueKey, rotateKey, revokeKeys, setBotScopes, listBotKeys,
+  assignTicket, approveTicket, requestChanges, registerBot, createBot, setBotLook, issueKey, rotateKey, revokeKeys, setBotScopes, listBotKeys,
   setBotPaused, stopBot, ticketDetail, linkPr, approvePrMerge, setMergeApproval, saveGithubToken,
   postMessage, listMessages, listPersonal, createPersonal, importPersonal, acceptPersonalImport,
   taskLockStatus, setTaskLock, completePersonal, emergencyUnlock, noteLockAppsChanged,

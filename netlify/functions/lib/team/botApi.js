@@ -54,6 +54,26 @@ async function me(db, auth) {
   const status = await db.doc(P.botStatus(auth.workspaceId, auth.botId)).get();
   const ws = await db.doc(P.workspace(auth.workspaceId)).get();
   const resolved = status.exists ? await claims.resolveBotStatus(db, auth.workspaceId, auth.botId, status.data()) : null;
+  const projectIds = (auth.bot.roleCard && auth.bot.roleCard.projects) || [];
+  const projects = [];
+  for (const projectId of projectIds) {
+    const snap = await db.doc(P.project(auth.workspaceId, projectId)).get();
+    if (!snap.exists) continue;
+    projects.push({
+      projectId,
+      name: snap.data().name || projectId,
+      repo: (snap.data().repositories && snap.data().repositories[0]) || auth.bot.repo || null,
+      branch: snap.data().defaultBranch || snap.data().targetBranch || auth.bot.branch || 'main',
+    });
+  }
+  let repo = (projects[0] && projects[0].repo) || auth.bot.repo || null;
+  let branch = (projects[0] && projects[0].branch) || auth.bot.branch || null;
+  const activeTicketId = resolved && resolved.activeTicketId;
+  if (activeTicketId && activeTicketId !== 'personal') {
+    const ticketSnap = await db.doc(P.ticket(auth.workspaceId, activeTicketId)).get();
+    if (ticketSnap.exists && ticketSnap.data().repo) repo = ticketSnap.data().repo;
+    if (ticketSnap.exists && ticketSnap.data().branch) branch = ticketSnap.data().branch;
+  }
   return {
     botId: auth.botId,
     name: auth.bot.verifiedName || auth.bot.displayName,
@@ -62,7 +82,10 @@ async function me(db, auth) {
     role: auth.bot.role,
     scopes: auth.scopes,
     workspaceId: auth.workspaceId,
-    repository: (ws.exists && ws.data().pilot && ws.data().pilot.repository) || null,
+    projects,
+    repo,
+    branch,
+    repository: repo || (ws.exists && ws.data().pilot && ws.data().pilot.repository) || null,
     status: resolved,
   };
 }

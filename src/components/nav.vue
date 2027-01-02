@@ -82,6 +82,7 @@
           <li v-if="userId" class="app-sidebar-item"><i class="fas fa-user-friends"></i><router-link to="/pals" class="app-sidebar-link" data-test="nav-pals">Manager &amp; Pals<span v-if="palBadge.count.value" class="pl-nav-badge">{{ palBadge.count.value }}</span></router-link></li>
           <li v-if="userId" class="app-sidebar-item"><i class="fas fa-users"></i><router-link to="/community" class="app-sidebar-link" data-test="nav-community">Community</router-link></li>
           <li v-if="userId && teamVisible" class="app-sidebar-item"><i class="fas fa-robot"></i><router-link to="/team" class="app-sidebar-link" data-test="nav-team">Team</router-link></li>
+          <li v-if="userId && teamOwner" class="app-sidebar-item"><i class="fas fa-plus"></i><router-link :to="{ path: '/team', query: { create: 'bot' } }" class="app-sidebar-link" data-test="nav-create-bot">Create bot</router-link></li>
           <li class="app-sidebar-item"><i class="fas fa-gavel"></i><router-link to="/discipline" class="app-sidebar-link">Discipline</router-link></li>
           <li v-if="userId" class="app-sidebar-item"><i class="fas fa-umbrella-beach"></i><router-link :to="{ path: '/home', query: { menu: 'off' } }" class="app-sidebar-link" data-test="nav-day-off">Holiday / day off</router-link></li>
           <li v-if="userId" class="app-sidebar-item"><i class="fas fa-lightbulb"></i><router-link :to="{ path: '/home', query: { menu: 'tips' } }" class="app-sidebar-link" data-test="nav-show-tips">Show me tips again</router-link></li>
@@ -165,6 +166,7 @@ const sidebarOpen = ref(false);
 const userEmail = ref(null);
 const userId = ref(null);
 const teamVisible = ref(false);
+const teamOwner = ref(false);
 const palBadge = useManagerBadge();
 const route = useRoute();
 const mode = computed(() => (route.path === '/manage' || route.path.startsWith('/manage/') ? 'manager' : route.path === '/home' ? 'user' : getMode()));
@@ -222,7 +224,11 @@ onMounted(() => {
       userId.value = user.uid;
       primeAvatar(user.uid); // paint cached photo before the Firestore round trip
       teamVisible.value = false;
-      getDocs(query(collection(db, 'botUserWorkspaces', user.uid, 'workspaces'), limit(1))).then((snap) => { teamVisible.value = !snap.empty; }).catch(() => { teamVisible.value = false; });
+      teamOwner.value = false;
+      getDocs(query(collection(db, 'botUserWorkspaces', user.uid, 'workspaces'), limit(5))).then((snap) => {
+        teamVisible.value = !snap.empty;
+        teamOwner.value = snap.docs.some((row) => row.data().role === 'owner');
+      }).catch(() => { teamVisible.value = false; teamOwner.value = false; });
 
       try {
         const userDocRef = doc(db, 'users', user.uid);
@@ -242,6 +248,7 @@ onMounted(() => {
       userEmail.value = null;
       userId.value = null;
       teamVisible.value = false;
+      teamOwner.value = false;
       primeAvatar('');
     }
   });
